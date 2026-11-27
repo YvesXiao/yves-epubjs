@@ -25,3 +25,11 @@
 5. 执行 typecheck、lint、测试、build、包检查和包体积检查。根据实测记录集中 polyfill 的体积成本。
 
 回归风险：Unicode 分词边界差异、初始化被移除、依赖语法未降级、全局补齐的副作用与包体积增长。模拟 API 缺失覆盖已知运行时条件；最终设备验收仍需真实 WebView 83。
+
+## 2026-11-27 验证记录
+
+生产构建浏览器用例 `opens and navigates with missing WebView 83 APIs` 通过。页面启动前删除 String.prototype.replaceAll、Array.prototype.at 和 Intl.Segmenter 后，可以打开 EPUB、通过目录切到 Chapter Two，三个 API 均被补齐，页面脚本异常列表为空。
+
+该用例使用当前 Playwright Chromium，验证 API 缺失条件下的真实页面行为。ADB 当前没有在线设备，Android WebView 83 的内核兼容验收仍待执行。
+
+集中兼容层的体积成本：demo gzip 401309 bytes，超过原预算 117309 bytes；预算脚本已明确增加兼容额度。FormatJS 的泰文分词边界与原生实现存在差异，设备验收需要覆盖泰文窄行。
