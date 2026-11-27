@@ -3,10 +3,26 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import { resolve } from "node:path"
 
 const workspaceRoot = resolve(import.meta.dirname, "..")
+// With central standard-API + Unicode Segmenter compatibility, output exceeds
+// the previous budgets by about 238 KB core raw and 117 KB demo gzip.
+const compatibilityAllowance = {
+  coreEsm: 250_000,
+  demoEntryRaw: 370_000,
+  demoEntryGzip: 125_000
+}
 const limits = {
-  coreEsm: readLimit("CORE_ESM_MAX_BYTES", 705_000),
-  demoEntryRaw: readLimit("DEMO_ENTRY_MAX_BYTES", 980_000),
-  demoEntryGzip: readLimit("DEMO_ENTRY_GZIP_MAX_BYTES", 284_000)
+  coreEsm: readLimit(
+    "CORE_ESM_MAX_BYTES",
+    705_000 + compatibilityAllowance.coreEsm
+  ),
+  demoEntryRaw: readLimit(
+    "DEMO_ENTRY_MAX_BYTES",
+    980_000 + compatibilityAllowance.demoEntryRaw
+  ),
+  demoEntryGzip: readLimit(
+    "DEMO_ENTRY_GZIP_MAX_BYTES",
+    284_000 + compatibilityAllowance.demoEntryGzip
+  )
 }
 
 const coreEsmPath = resolve(workspaceRoot, "packages/core/dist/index.js")

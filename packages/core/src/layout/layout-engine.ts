@@ -1,3 +1,4 @@
+import "../polyfills"
 import {
   prepareRichInline,
   type PreparedRichInline,

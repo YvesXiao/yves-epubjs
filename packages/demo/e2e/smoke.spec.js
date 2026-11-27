@@ -13,6 +13,30 @@ const FXL_SPREAD_BOOK_PATH = path.resolve(
   "../../../test-fixtures/books/fxl-spread-smoke/book.epub"
 )
 
+test("opens and navigates with missing WebView 83 APIs", async ({ page }) => {
+  const errors = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  await page.addInitScript(() => {
+    delete String.prototype.replaceAll
+    delete Array.prototype.at
+    delete Intl.Segmenter
+  })
+  await page.goto("/")
+  await openSmokeBook(page)
+  await expect(page.locator(".reader-root")).toContainText("Chapter One")
+  await openDrawer(page, "TOC")
+  await page.getByRole("button", { name: "Chapter Two" }).click()
+  await expect(page.locator(".reader-root")).toContainText("Chapter Two")
+  expect(
+    await page.evaluate(() => [
+      typeof String.prototype.replaceAll,
+      typeof Array.prototype.at,
+      typeof Intl.Segmenter
+    ])
+  ).toEqual(["function", "function", "function"])
+  expect(errors).toEqual([])
+})
+
 test("demo shell renders", async ({ page }) => {
   await page.goto("/")
 

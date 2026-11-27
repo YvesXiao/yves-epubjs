@@ -38,7 +38,12 @@
     "dist/index.d.ts",
     "dist/index.d.cts"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/polyfills.ts",
+    "./src/index.ts",
+    "./dist/index.js",
+    "./dist/index.cjs"
+  ],
   "scripts": {
     "build": "tsup src/index.ts --format esm,cjs --dts --tsconfig tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -46,6 +51,8 @@
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.5",
+    "@formatjs/intl-segmenter": "12.3.4",
+    "core-js": "3.51.0",
     "css-select": "^5.1.0",
     "css-tree": "^3.2.1",
     "domhandler": "^5.0.3",

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { delimiter, resolve } from "node:path"
 import { spawnSync } from "node:child_process"
 
@@ -11,7 +11,14 @@ try {
   verifyDeclaredExports()
   const packResult = run(
     "npm",
-    ["pack", "--json", "--pack-destination", temporaryRoot],
+    [
+      "pack",
+      "--json",
+      "--pack-destination",
+      temporaryRoot,
+      "--cache",
+      resolve(temporaryRoot, "npm-cache")
+    ],
     coreRoot
   )
   const packMetadata = JSON.parse(packResult.stdout)[0]
@@ -34,11 +41,15 @@ try {
   )
   await writeFile(
     resolve(temporaryRoot, "esm-consumer.mjs"),
-    'import { EpubReader } from "@yves-epub/core"\nif (typeof EpubReader !== "function") process.exit(1)\n'
+    'import probe from "./package-compat-probe.cjs"\nprobe.verify(await import("@yves-epub/core"))\n'
   )
   await writeFile(
     resolve(temporaryRoot, "cjs-consumer.cjs"),
-    'const { EpubReader } = require("@yves-epub/core")\nif (typeof EpubReader !== "function") process.exit(1)\n'
+    'const probe = require("./package-compat-probe.cjs")\nprobe.verify(require("@yves-epub/core"))\n'
+  )
+  await copyFile(
+    resolve(workspaceRoot, "scripts/package-compat-probe.cjs"),
+    resolve(temporaryRoot, "package-compat-probe.cjs")
   )
   await writeFile(
     resolve(temporaryRoot, "type-consumer.ts"),
@@ -66,6 +77,16 @@ try {
   run("node", [resolve(temporaryRoot, "esm-consumer.mjs")], temporaryRoot)
   run("node", [resolve(temporaryRoot, "cjs-consumer.cjs")], temporaryRoot)
   run(
+    "node",
+    [resolve(temporaryRoot, "esm-consumer.mjs"), "--legacy"],
+    temporaryRoot
+  )
+  run(
+    "node",
+    [resolve(temporaryRoot, "cjs-consumer.cjs"), "--legacy"],
+    temporaryRoot
+  )
+  run(
     "tsc",
     ["--project", resolve(temporaryRoot, "tsconfig.json")],
     temporaryRoot,
@@ -74,7 +95,7 @@ try {
     }
   )
   console.log(
-    `PASS package artifact: ${packMetadata.filename}, ${packMetadata.files.length} files, ESM/CJS/types verified`
+    `PASS package artifact: ${packMetadata.filename}, ${packMetadata.files.length} files, ESM/CJS/types and missing-API layout verified`
   )
 } finally {
   await rm(temporaryRoot, { force: true, recursive: true })

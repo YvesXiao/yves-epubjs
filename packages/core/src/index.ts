@@ -1,3 +1,5 @@
+import "./polyfills"
+
 export * from "./model/types"
 export * from "./runtime/reader"
 export * from "./runtime/bookmark"
