@@ -28,11 +28,15 @@ export type DomChapterRouteInput = {
   linkedStyleSheets: ParsedStyleSheetResource[]
 }
 
-export function createSharedChapterRenderInput(input: {
+type ChapterRenderSource = {
   href: string
   content: string
   linkedStyleSheets?: ParsedStyleSheetResource[]
-}): SharedChapterRenderInput {
+}
+
+export function createSharedChapterRenderInput(
+  input: ChapterRenderSource
+): SharedChapterRenderInput {
   return {
     href: input.href,
     content: input.content,
@@ -40,6 +44,25 @@ export function createSharedChapterRenderInput(input: {
     // all reason about the same normalized chapter structure.
     preprocessed: preprocessChapterDocument(input),
     linkedStyleSheets: [...(input.linkedStyleSheets ?? [])]
+  }
+}
+
+export function createDeferredChapterRenderInput({
+  href,
+  content,
+  linkedStyleSheets
+}: ChapterRenderSource): SharedChapterRenderInput {
+  let preprocessed: PreprocessedChapter | undefined
+  return {
+    href,
+    content,
+    get preprocessed() {
+      return (preprocessed ??= preprocessChapterDocument({ href, content }))
+    },
+    set preprocessed(value) {
+      preprocessed = value
+    },
+    linkedStyleSheets: [...(linkedStyleSheets ?? [])]
   }
 }
 

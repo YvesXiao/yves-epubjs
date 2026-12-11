@@ -152,6 +152,75 @@ test("supports paginated next and previous navigation", async ({ page }) => {
   await expect(page.locator(".page-input")).toHaveValue("1")
 })
 
+test("keeps the selected chapter across both reading modes", async ({
+  page
+}) => {
+  await page.goto("/")
+  await openSmokeBook(page)
+  await openDrawer(page, "TOC")
+  await page.getByRole("button", { name: "Chapter Two" }).click()
+
+  const reader = page.locator(".reader-root")
+  for (const [label, mode] of [
+    ["Paginated", "paginated"],
+    ["Scroll", "scroll"]
+  ]) {
+    await closeDrawer(page)
+    await page.getByRole("button", { name: label }).click()
+    await expect(reader).toHaveAttribute("data-mode", mode)
+    await expect(reader).toContainText("Chapter Two")
+    await openDrawer(page, "Debug")
+    await expect(page.locator(".reader-diagnostics")).toContainText(
+      /s2 \/ (?:block:[^/]+ \/ )?progress:/
+    )
+  }
+})
+
+for (const strategy of ["dom", "canvas"]) {
+  test(`uses only ${strategy} chapter output in both reading modes`, async ({
+    page
+  }) => {
+    await page.goto(`/?renderStrategy=${strategy}`)
+    await page.locator('input[type="file"]').setInputFiles(SMOKE_BOOK_PATH)
+    const reader = page.locator(".reader-root")
+    await expect(reader).toHaveAttribute("data-render-mode", strategy)
+    await openDrawer(page, "TOC")
+    await page.getByRole("button", { name: "Chapter Two" }).click()
+
+    for (const [label, mode] of [
+      ["Paginated", "paginated"],
+      ["Scroll", "scroll"]
+    ]) {
+      await closeDrawer(page)
+      await page.getByRole("button", { name: label }).click()
+      await expect(reader).toHaveAttribute("data-mode", mode)
+      await expect(reader).toHaveAttribute("data-render-mode", strategy)
+      if (strategy === "dom") {
+        await expect(reader.locator(".epub-dom-section").first()).toBeVisible()
+        await expect(reader.locator("canvas")).toHaveCount(0)
+      } else {
+        await expect(reader.locator("canvas").first()).toBeVisible()
+        await expect(reader.locator(".epub-dom-section")).toHaveCount(0)
+      }
+      await openDrawer(page, "Debug")
+      await expect(page.locator(".reader-diagnostics")).toContainText(
+        /s2 \/ (?:block:[^/]+ \/ )?progress:/
+      )
+    }
+  })
+}
+
+test("reports a strict Canvas rejection without silently falling back to DOM", async ({
+  page
+}) => {
+  await page.goto("/?renderStrategy=canvas")
+  await page.locator('input[type="file"]').setInputFiles(FXL_SPREAD_BOOK_PATH)
+  await expect(page.getByRole("alert")).toContainText(
+    /Canvas rendering does not support.*fixed-layout-section/
+  )
+  await expect(page.locator(".reader-root .epub-dom-section")).toHaveCount(0)
+})
+
 test("shows locator and restore diagnostics after bookmark restoration", async ({
   page
 }) => {

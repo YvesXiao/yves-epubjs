@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import * as chapterPreprocess from "../src/runtime/chapter-preprocess"
+import { createDeferredChapterRenderInput } from "../src/runtime/chapter-render-input"
 import {
   createSharedChapterRenderInput,
   parseCssStyleSheet,
@@ -21,6 +23,32 @@ const SAMPLE_CHAPTER = `<?xml version="1.0" encoding="utf-8"?>
   </html>`
 
 describe("chapter render input", () => {
+  it("preprocesses a deferred chapter only on first use and shares the result", () => {
+    const preprocess = vi.spyOn(chapterPreprocess, "preprocessChapterDocument")
+    try {
+      const chapter = {
+        href: "OPS/first.xhtml",
+        content: SAMPLE_CHAPTER
+      }
+      const first = createDeferredChapterRenderInput(chapter)
+      const second = createDeferredChapterRenderInput({
+        ...chapter,
+        href: "OPS/second.xhtml"
+      })
+
+      expect(preprocess).not.toHaveBeenCalled()
+      expect(first.href).toBe("OPS/first.xhtml")
+      expect(second.href).toBe("OPS/second.xhtml")
+      const dom = toDomChapterRenderInput(first)
+      const canvas = toCanvasChapterRenderInput(first)
+      expect(preprocess).toHaveBeenCalledTimes(1)
+      expect(dom.chapter).toBe(canvas.preprocessed)
+      expect(dom.chapter.title).toBe("Shared Input Chapter")
+    } finally {
+      preprocess.mockRestore()
+    }
+  })
+
   it("lets canvas and dom paths share the same preprocessed chapter result", () => {
     const sharedInput = createSharedChapterRenderInput({
       href: "OPS/shared-input.xhtml",

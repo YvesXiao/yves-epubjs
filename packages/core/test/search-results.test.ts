@@ -1,8 +1,52 @@
 import { describe, expect, it } from "vitest"
 import type { SectionDocument } from "../src/model/types"
-import { buildSearchResultsForSection } from "../src/runtime/search-results"
+import {
+  buildSearchResultsForSection,
+  prepareSectionSearch
+} from "../src/runtime/search-results"
 
 describe("search results", () => {
+  it("shares a normalized query across sections without changing hit order or display text", () => {
+    const search = prepareSectionSearch("  TARGET   Phrase  ")
+    const section: SectionDocument = {
+      id: "section-1",
+      href: "OPS/chapter.xhtml",
+      anchors: {},
+      blocks: [
+        {
+          id: "first",
+          kind: "text",
+          inlines: [{ kind: "text", text: "Target phrase, target phrase" }]
+        },
+        {
+          id: "second",
+          kind: "text",
+          inlines: [{ kind: "text", text: "target\nphrase" }]
+        }
+      ]
+    }
+
+    expect(search).not.toBeNull()
+    const results = search!(section, 1).concat(
+      search!({ ...section, id: "section-2" }, 2)
+    )
+    expect(
+      results.map(({ sectionId, locator }) => [sectionId, locator.blockId])
+    ).toEqual([
+      ["section-1", "first"],
+      ["section-1", "second"],
+      ["section-2", "first"],
+      ["section-2", "second"]
+    ])
+    expect(results.map(({ locator }) => locator.spineIndex)).toEqual([
+      1, 1, 2, 2
+    ])
+    expect(
+      results.every(({ matchText }) => matchText === "TARGET   Phrase")
+    ).toBe(true)
+    expect(prepareSectionSearch(" \n ")).toBeNull()
+  })
+
   it("prefers the deepest matching block instead of returning only the parent container", () => {
     const section: SectionDocument = {
       id: "section-1",

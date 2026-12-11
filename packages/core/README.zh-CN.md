@@ -55,6 +55,14 @@ await reader.open(file)
 await reader.render()
 ```
 
+## 由宿主选择渲染策略
+
+创建实例时传入 `new EpubReader({ container, renderStrategy: "dom" })`。此选项与分页／滚动独立，不能热切换。
+
+- `hybrid`（默认）：保持原有行为，按章节自动选择 Canvas 或 DOM。
+- `dom`：章节内容以 DOM 输出，仍可复用内核的内部布局测量。
+- `canvas`：章节内容只以 Canvas 输出，不会自动回退。若书内有固定版式、封面或单图页，`open()` 会在切换书籍前抛出 `UnsupportedCanvasSectionError`（含 `href` 和 `reason`）。宿主可提示用户，并按需销毁旧实例、用 `hybrid` 创建新实例后重新打开。复杂的流式 CSS 不保证与 DOM 效果一致。
+
 ## 推荐宿主封装
 
 产品接入时建议把 `EpubReader` 包在宿主侧 controller 后面，不要把实例散落在多个 UI 组件里。

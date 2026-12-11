@@ -91,7 +91,14 @@ export class ReaderRenderOrchestrator {
             (candidate) => candidate.id === preservedScrollAnchor.sectionId
           )
         : -1
-      if (anchoredSectionIndex >= 0) {
+      const locator = this.dependencies.getLocator()
+      // The viewport top may still be in the previous chapter. Keep the
+      // section of an explicit locator rather than rebinding its block/anchor.
+      if (
+        anchoredSectionIndex >= 0 &&
+        !locator?.blockId &&
+        !locator?.anchorId
+      ) {
         this.dependencies.setCurrentSectionIndex(anchoredSectionIndex)
       }
     }
@@ -207,7 +214,19 @@ export class ReaderRenderOrchestrator {
           this.dependencies.restoreScrollAnchor(preservedScrollAnchor)
         }
         const locator = this.dependencies.getLocator()
-        if (locator?.anchorId && this.dependencies.scrollToLocatorAnchor()) {
+        const locatorSection = locator
+          ? book.sections[locator.spineIndex]
+          : null
+        const preservedOtherSection = Boolean(
+          preservedScrollAnchor?.sectionId &&
+          locatorSection &&
+          preservedScrollAnchor.sectionId !== locatorSection.id
+        )
+        if (
+          locator?.anchorId &&
+          !preservedOtherSection &&
+          this.dependencies.scrollToLocatorAnchor()
+        ) {
           this.dependencies.syncCurrentPageFromSection()
           this.dependencies.updateLocator({
             ...locator,
@@ -216,7 +235,7 @@ export class ReaderRenderOrchestrator {
           })
           return
         }
-        if (locator?.blockId) {
+        if (locator?.blockId || (locator?.anchorId && preservedOtherSection)) {
           this.dependencies.syncCurrentPageFromSection()
           this.dependencies.updateLocator({
             ...locator,

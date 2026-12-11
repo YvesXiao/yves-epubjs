@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { delimiter, resolve } from "node:path"
@@ -24,16 +25,19 @@ try {
   const packMetadata = JSON.parse(packResult.stdout)[0]
   verifyPackedFiles(packMetadata.files.map(({ path }) => path))
 
-  const tarballPath = resolve(temporaryRoot, packMetadata.filename)
-  const installedPackageRoot = resolve(
-    temporaryRoot,
-    "node_modules/@yves-epub/core"
-  )
-  await mkdir(installedPackageRoot, { recursive: true })
+  const installedPackagePath = "node_modules/@yves-epub/core"
+  await mkdir(resolve(temporaryRoot, installedPackagePath), { recursive: true })
+  // GNU tar treats a Windows drive letter in an archive path as a remote host.
   run(
     "tar",
-    ["-xzf", tarballPath, "--strip-components=1", "-C", installedPackageRoot],
-    workspaceRoot
+    [
+      "-xzf",
+      packMetadata.filename,
+      "--strip-components=1",
+      "-C",
+      installedPackagePath
+    ],
+    temporaryRoot
   )
   await writeFile(
     resolve(temporaryRoot, "package.json"),
@@ -41,11 +45,11 @@ try {
   )
   await writeFile(
     resolve(temporaryRoot, "esm-consumer.mjs"),
-    'import probe from "./package-compat-probe.cjs"\nprobe.verify(await import("@yves-epub/core"))\n'
+    'import probe from "./package-compat-probe.cjs"\nconst core = await import("@yves-epub/core")\nprobe.verify(core)\nconsole.log(JSON.stringify(Object.keys(core).sort()))\n'
   )
   await writeFile(
     resolve(temporaryRoot, "cjs-consumer.cjs"),
-    'const probe = require("./package-compat-probe.cjs")\nprobe.verify(require("@yves-epub/core"))\n'
+    'const probe = require("./package-compat-probe.cjs")\nconst core = require("@yves-epub/core")\nprobe.verify(core)\nconsole.log(JSON.stringify(Object.keys(core).sort()))\n'
   )
   await copyFile(
     resolve(workspaceRoot, "scripts/package-compat-probe.cjs"),
@@ -74,8 +78,13 @@ try {
     )
   )
 
-  run("node", [resolve(temporaryRoot, "esm-consumer.mjs")], temporaryRoot)
-  run("node", [resolve(temporaryRoot, "cjs-consumer.cjs")], temporaryRoot)
+  const esm = run("node", ["esm-consumer.mjs"], temporaryRoot)
+  const cjs = run("node", ["cjs-consumer.cjs"], temporaryRoot)
+  assert.deepEqual(
+    JSON.parse(esm.stdout),
+    JSON.parse(cjs.stdout),
+    "ESM and CJS package entry points expose different runtime symbols"
+  )
   run(
     "node",
     [resolve(temporaryRoot, "esm-consumer.mjs"), "--legacy"],
@@ -147,7 +156,7 @@ function run(command, args, cwd, extraEnvironment = {}) {
     cwd,
     encoding: "utf8",
     env: { ...process.env, ...extraEnvironment },
-    shell: process.platform === "win32"
+    shell: executable.endsWith(".cmd")
   })
   if (result.status !== 0) {
     throw new Error(

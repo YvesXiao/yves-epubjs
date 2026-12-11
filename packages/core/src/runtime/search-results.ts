@@ -7,21 +7,30 @@ export function buildSearchResultsForSection(input: {
   spineIndex: number
   query: string
 }): SearchResult[] {
-  const queryText = input.query.trim()
-  const normalizedQuery = normalizeSearchText(queryText)
-  if (!normalizedQuery) {
-    return []
-  }
-
-  return input.section.blocks.flatMap((block) =>
-    collectSearchResultsForBlock({
-      section: input.section,
-      spineIndex: input.spineIndex,
-      block,
-      queryText,
-      normalizedQuery
-    })
+  return (
+    prepareSectionSearch(input.query)?.(input.section, input.spineIndex) ?? []
   )
+}
+
+export function prepareSectionSearch(
+  query: string
+): ((section: SectionDocument, spineIndex: number) => SearchResult[]) | null {
+  const queryText = query.trim()
+  if (!queryText) {
+    return null
+  }
+  const normalizedQuery = normalizeSearchText(queryText)
+
+  return (section, spineIndex) =>
+    section.blocks.flatMap((block) =>
+      collectSearchResultsForBlock({
+        section,
+        spineIndex,
+        block,
+        queryText,
+        normalizedQuery
+      })
+    )
 }
 
 function collectSearchResultsForBlock(input: {
@@ -42,7 +51,8 @@ function collectSearchResultsForBlock(input: {
   }
 
   const text = normalizeExcerptText(extractBlockText(input.block))
-  if (!text || !normalizeSearchText(text).includes(input.normalizedQuery)) {
+  const matchIndex = text.toLowerCase().indexOf(input.normalizedQuery)
+  if (matchIndex < 0) {
     return []
   }
 
@@ -50,7 +60,11 @@ function collectSearchResultsForBlock(input: {
     {
       sectionId: input.section.id,
       href: input.section.href,
-      excerpt: createSearchExcerpt(text, input.normalizedQuery),
+      excerpt: createSearchExcerpt(
+        text,
+        matchIndex,
+        input.normalizedQuery.length
+      ),
       matchText: input.queryText,
       locator: createBlockLocator({
         section: input.section,
@@ -86,19 +100,17 @@ function collectNestedBlockNodes(block: BlockNode): BlockNode[] {
   }
 }
 
-function createSearchExcerpt(text: string, normalizedQuery: string): string {
+function createSearchExcerpt(
+  text: string,
+  matchIndex: number,
+  matchLength: number
+): string {
   if (text.length <= 160) {
     return text
   }
 
-  const normalizedText = normalizeSearchText(text)
-  const matchIndex = normalizedText.indexOf(normalizedQuery)
-  if (matchIndex < 0) {
-    return text.slice(0, 157).trimEnd() + "..."
-  }
-
   const start = Math.max(0, matchIndex - 60)
-  const end = Math.min(text.length, matchIndex + normalizedQuery.length + 60)
+  const end = Math.min(text.length, matchIndex + matchLength + 60)
   const prefix = start > 0 ? "..." : ""
   const suffix = end < text.length ? "..." : ""
 

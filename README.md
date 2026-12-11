@@ -115,6 +115,16 @@ offRelocated()
 reader.destroy()
 ```
 
+## Host-selected Rendering Strategy
+
+Pass `new EpubReader({ container, renderStrategy: "dom" })` when creating the reader. This setting is independent of scroll/paginated mode and cannot be hot-switched.
+
+- `hybrid` (default): retains automatic per-chapter Canvas/DOM routing.
+- `dom`: outputs every chapter as DOM; internal layout measurement may still be shared.
+- `canvas`: outputs chapter content only on Canvas, with no silent fallback. Fixed-layout, cover or single-image sections cause `open()` to reject before replacing the book with `UnsupportedCanvasSectionError` (`href`, `reason`). The host can report this and explicitly recreate the reader in `hybrid` mode. Complex reflowable CSS is not guaranteed to match DOM output.
+
+Try `/?renderStrategy=dom`, `/?renderStrategy=canvas` or `/?renderStrategy=hybrid` in the demo.
+
 ## Recommended Host Wrapper
 
 For product use, wrap `EpubReader` behind a host-side controller instead of spreading the instance across UI components.

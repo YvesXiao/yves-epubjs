@@ -4,61 +4,11 @@ import { describe, expect, it } from "vitest"
 
 const CORE_SRC = path.resolve(process.cwd(), "packages/core/src")
 
-const EXPECTED_ROOT_EXPORTS = [
-  "./model/types",
-  "./runtime/reader",
-  "./runtime/bookmark",
-  "./runtime/annotation",
-  "./runtime/locator",
-  "./runtime/preferences",
-  "./runtime/publisher-styles",
-  "./runtime/reading-language",
-  "./runtime/reading-spread",
-  "./runtime/accessibility",
-  "./runtime/image-render-classification",
-  "./runtime/chapter-preprocess",
-  "./runtime/chapter-analysis-input",
-  "./runtime/chapter-render-decision",
-  "./runtime/chapter-render-input",
-  "./runtime/chapter-render-analyzer",
-  "./runtime/chapter-render-decision-cache",
-  "./container/resource-container",
-  "./container/normalize-input",
-  "./container/resource-path",
-  "./container/resource-mime",
-  "./parser/book-parser",
-  "./parser/container-parser",
-  "./parser/nav-parser",
-  "./parser/ncx-parser",
-  "./parser/opf-parser",
-  "./parser/inline-parser",
-  "./parser/html-dom-adapter",
-  "./parser/css-ast-adapter",
-  "./parser/css-resource-loader",
-  "./parser/selector-matcher",
-  "./parser/style-rule-matcher",
-  "./parser/style-resolver",
-  "./parser/spine-content-parser",
-  "./parser/xhtml-dom-parser",
-  "./parser/xhtml-parser",
-  "./layout/layout-engine",
-  "./renderer/draw-ops",
-  "./renderer/display-list-builder",
-  "./renderer/canvas-renderer",
-  "./renderer/dom-chapter-renderer",
-  "./renderer/dom-chapter-style",
-  "./renderer/reading-style-profile"
-]
-
 describe("core architecture boundaries", () => {
   it("does not allow parser/layout imports from runtime", () => {
     const imports = collectRuntimeImports(["parser", "layout"])
 
     expect(imports).toEqual([])
-  })
-
-  it("keeps root package exports intentional", () => {
-    expect(readRootExports()).toEqual(EXPECTED_ROOT_EXPORTS)
   })
 })
 
@@ -103,18 +53,4 @@ function readImportSpecifiers(source: string): string[] {
     match = pattern.exec(source)
   }
   return specifiers
-}
-
-function readRootExports(): string[] {
-  const source = readFileSync(path.join(CORE_SRC, "index.ts"), "utf8")
-  const exports: string[] = []
-  const pattern = /export\s+\*\s+from\s+["']([^"']+)["']/g
-  let match = pattern.exec(source)
-  while (match) {
-    if (match[1]) {
-      exports.push(match[1])
-    }
-    match = pattern.exec(source)
-  }
-  return exports
 }

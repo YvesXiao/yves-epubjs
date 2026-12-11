@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
+import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 const CORE_SRC = path.resolve(process.cwd(), "packages/core/src")
@@ -7,6 +8,7 @@ const CORE_SRC = path.resolve(process.cwd(), "packages/core/src")
 const STABLE_ROOT_EXPORTS = [
   "./model/types",
   "./runtime/reader",
+  "./runtime/render-strategy",
   "./runtime/bookmark",
   "./runtime/annotation",
   "./runtime/locator",
@@ -71,11 +73,29 @@ describe("core public api surface", () => {
     const rootExports = readRootExports()
 
     expect(rootExports).toEqual([
-      ...STABLE_ROOT_EXPORTS.slice(0, 11),
+      ...STABLE_ROOT_EXPORTS.slice(0, 12),
       ...COMPATIBILITY_ROOT_EXPORTS.slice(0, 6),
-      ...STABLE_ROOT_EXPORTS.slice(11),
+      ...STABLE_ROOT_EXPORTS.slice(12),
       ...COMPATIBILITY_ROOT_EXPORTS.slice(6)
     ])
+  })
+
+  it("keeps the exported type and value names stable", () => {
+    const entry = path.join(CORE_SRC, "index.ts")
+    const program = ts.createProgram([entry], {
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler
+    })
+    const checker = program.getTypeChecker()
+    const moduleSymbol = checker.getSymbolAtLocation(
+      program.getSourceFile(entry)!
+    )
+    expect(moduleSymbol).toBeDefined()
+    const names = checker
+      .getExportsOfModule(moduleSymbol!)
+      .map((symbol) => symbol.name)
+      .sort()
+    expect(names).toMatchSnapshot()
   })
 
   it("does not expose internal refactor modules from the package root", () => {
@@ -92,7 +112,7 @@ describe("core public api surface", () => {
 function readRootExports(): string[] {
   const source = readFileSync(path.join(CORE_SRC, "index.ts"), "utf8")
   const exports: string[] = []
-  const pattern = /export\s+\*\s+from\s+["']([^"']+)["']/g
+  const pattern = /export\s+(?:\*|\{[^}]*\})\s+from\s+["']([^"']+)["']/g
   let match = pattern.exec(source)
   while (match) {
     if (match[1]) {

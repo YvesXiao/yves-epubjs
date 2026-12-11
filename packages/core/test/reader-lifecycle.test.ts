@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { EpubReader } from "../src"
+import { EpubReader, UnsupportedCanvasSectionError } from "../src"
 import { InMemoryResourceContainer } from "../src/container/resource-container"
 import { BookParser, type BookParseResult } from "../src/parser/book-parser"
-import type { Book } from "../src/model/types"
+import type { Book, Locator } from "../src/model/types"
+import * as chapterPreprocess from "../src/runtime/chapter-preprocess"
 
 type Deferred<T> = {
   promise: Promise<T>
@@ -97,6 +98,155 @@ describe("EpubReader lifecycle", () => {
     expect(removedHandlers.get("keydown")).toBe(addedHandlers.get("keydown"))
   })
 
+  it("opens the complete book without preprocessing unrendered chapters", async () => {
+    const first = createParseResult("first")
+    const second = createParseResult("second")
+    first.book.spine.push(...second.book.spine)
+    first.book.sections.push(...second.book.sections)
+    first.sectionContents.push(...second.sectionContents)
+    vi.spyOn(BookParser.prototype, "parseDetailed").mockResolvedValue(first)
+    const preprocess = vi.spyOn(chapterPreprocess, "preprocessChapterDocument")
+    class InspectableReader extends EpubReader {
+      prepareChapter(index: number) {
+        return this.chapterRenderInputs[index]?.preprocessed
+      }
+    }
+    const reader = new InspectableReader()
+
+    const book = await reader.open(new Uint8Array([1]))
+    expect(book.sections.map(({ id }) => id)).toEqual(["first", "second"])
+    expect(preprocess).not.toHaveBeenCalled()
+    const chapter = reader.prepareChapter(1)
+    expect(chapter?.href).toBe("OPS/second.xhtml")
+    expect(reader.prepareChapter(1)).toBe(chapter)
+    expect(preprocess).toHaveBeenCalledTimes(1)
+
+    await reader.open(new Uint8Array([2]))
+    expect(reader.prepareChapter(1)).not.toBe(chapter)
+    expect(preprocess).toHaveBeenCalledTimes(2)
+    reader.destroy()
+    expect(reader.prepareChapter(1)).toBeUndefined()
+  })
+
+  it.each([
+    [{ renditionLayout: "pre-paginated" }, "fixed-layout-section"],
+    [{ presentationRole: "cover" }, "cover-section"],
+    [{ presentationRole: "image-page" }, "image-page-section"]
+  ] as const)(
+    "rejects a strict Canvas book before committing: %j",
+    async (metadata, reason) => {
+      const previous = createParseResult("previous")
+      const unsupported = createParseResult("unsupported")
+      Object.assign(unsupported.book.sections[0]!, metadata)
+      const candidate = createParseResult("candidate")
+      candidate.book.sections.push(...unsupported.book.sections)
+      vi.spyOn(BookParser.prototype, "parseDetailed")
+        .mockResolvedValueOnce(previous)
+        .mockResolvedValueOnce(candidate)
+      const reader = new EpubReader({ renderStrategy: "canvas" })
+      await reader.open(new Uint8Array([1]))
+      const opened = vi.fn()
+      reader.on("opened", opened)
+
+      const attempt = reader.open(new Uint8Array([2]))
+      await expect(attempt).rejects.toBeInstanceOf(
+        UnsupportedCanvasSectionError
+      )
+      await expect(attempt).rejects.toMatchObject({
+        href: "OPS/unsupported.xhtml",
+        reason
+      })
+      expect(reader.getBook()).toBe(previous.book)
+      expect(opened).not.toHaveBeenCalled()
+      reader.destroy()
+    }
+  )
+
+  it("preserves the viewport offset and explicit anchor across a chapter boundary", async () => {
+    const first = createParseResult("first")
+    const second = createParseResult("second")
+    first.book.spine.push(...second.book.spine)
+    first.book.sections.push(...second.book.sections)
+    first.sectionContents.push(...second.sectionContents)
+    vi.spyOn(BookParser.prototype, "parseDetailed").mockResolvedValue(first)
+    const container = document.createElement("div")
+    const anchor = { spineIndex: 1, anchorId: "start", progressInSection: 0 }
+    const realign = vi.fn(() => {
+      container.scrollTop = 316
+      return true
+    })
+    class TestReader extends EpubReader {
+      preserveAfterLayout() {
+        this.currentSectionIndex = 1
+        this.updateLocator(anchor)
+        this.renderCurrentSection("preserve")
+      }
+
+      protected override captureScrollAnchor() {
+        return {
+          sectionId: "first",
+          offsetWithinSection: 284,
+          fallbackScrollTop: 284
+        }
+      }
+
+      protected override renderScrollableCanvas() {
+        container.scrollTop = 0
+      }
+
+      protected override restoreScrollAnchor() {
+        container.scrollTop = 284
+      }
+
+      protected override scrollToLocatorAnchor() {
+        return realign()
+      }
+    }
+    const reader = new TestReader({ container, mode: "scroll" })
+    await reader.open(new Uint8Array([1]))
+
+    reader.preserveAfterLayout()
+
+    expect(container.scrollTop).toBe(284)
+    expect(reader.getCurrentLocation()).toMatchObject(anchor)
+    expect(realign).not.toHaveBeenCalled()
+    reader.destroy()
+  })
+
+  it("finishes the old book's mode switch after strict Canvas rejects a new book", async () => {
+    const previous = createParseResult("previous")
+    const unsupported = createParseResult("unsupported")
+    unsupported.book.sections[0]!.renditionLayout = "pre-paginated"
+    vi.spyOn(BookParser.prototype, "parseDetailed")
+      .mockResolvedValueOnce(previous)
+      .mockResolvedValueOnce(unsupported)
+    const reader = new EpubReader({ renderStrategy: "canvas", mode: "scroll" })
+    await reader.open(new Uint8Array([1]))
+    const fonts = createDeferred<void>()
+    const render = vi.fn()
+    const internals = reader as unknown as {
+      waitForFonts: () => Promise<void>
+      renderCurrentSection: () => void
+    }
+    internals.waitForFonts = () => fonts.promise
+    internals.renderCurrentSection = render
+    const rendered = vi.fn()
+    reader.on("rendered", rendered)
+
+    const switching = reader.setMode("paginated")
+    await expect(reader.open(new Uint8Array([2]))).rejects.toBeInstanceOf(
+      UnsupportedCanvasSectionError
+    )
+    fonts.resolve()
+    await switching
+
+    expect(reader.getBook()).toBe(previous.book)
+    expect(reader.getSettings().mode).toBe("paginated")
+    expect(render).toHaveBeenCalledOnce()
+    expect(rendered).toHaveBeenCalledWith({ mode: "paginated" })
+    reader.destroy()
+  })
+
   it("keeps the latest book when concurrent opens finish out of order", async () => {
     const first = createDeferred<BookParseResult>()
     const second = createDeferred<BookParseResult>()
@@ -147,7 +297,7 @@ describe("EpubReader lifecycle", () => {
     expect(opened).not.toHaveBeenCalled()
   })
 
-  it("does not render a publication after a newer open starts", async () => {
+  it("does not render a publication after a newer open commits", async () => {
     vi.spyOn(BookParser.prototype, "parseDetailed")
       .mockResolvedValueOnce(createParseResult("first"))
       .mockResolvedValueOnce(createParseResult("second"))
@@ -197,6 +347,59 @@ describe("EpubReader lifecycle", () => {
 
     expect(renderCurrentSection).not.toHaveBeenCalled()
     expect(reader.getBook()).toBeNull()
+  })
+
+  it("does not render a pending mode switch after destroy", async () => {
+    vi.spyOn(BookParser.prototype, "parseDetailed").mockResolvedValue(
+      createParseResult("first")
+    )
+    const reader = new EpubReader({ mode: "scroll" })
+    await reader.open(new Uint8Array([1]))
+    const fonts = createDeferred<void>()
+    const render = vi.fn()
+    const internals = reader as unknown as {
+      waitForFonts: () => Promise<void>
+      renderCurrentSection: () => void
+    }
+    internals.waitForFonts = () => fonts.promise
+    internals.renderCurrentSection = render
+    const rendered = vi.fn()
+    reader.on("rendered", rendered)
+
+    const switching = reader.setMode("paginated")
+    reader.destroy()
+    fonts.resolve()
+    await switching
+
+    expect(render).not.toHaveBeenCalled()
+    expect(rendered).not.toHaveBeenCalled()
+  })
+
+  it("clears pending restore state and does not emit rendered when layout fails", async () => {
+    vi.spyOn(BookParser.prototype, "parseDetailed").mockResolvedValue(
+      createParseResult("first")
+    )
+    const reader = new EpubReader({ mode: "scroll" })
+    await reader.open(new Uint8Array([1]))
+    const failure = new Error("layout failed")
+    const internals = reader as unknown as {
+      pendingModeSwitchLocator: Locator | null
+      renderCurrentSection: () => void
+    }
+    internals.renderCurrentSection = () => {
+      throw failure
+    }
+    const rendered = vi.fn()
+    const preferencesChanged = vi.fn()
+    reader.on("rendered", rendered)
+    reader.on("preferencesChanged", preferencesChanged)
+
+    await expect(reader.setMode("paginated")).rejects.toBe(failure)
+
+    expect(internals.pendingModeSwitchLocator).toBeNull()
+    expect(rendered).not.toHaveBeenCalled()
+    expect(preferencesChanged).not.toHaveBeenCalled()
+    reader.destroy()
   })
 
   it("does not emit stale preference events for a newer publication", async () => {

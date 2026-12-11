@@ -33,95 +33,115 @@ const COMPLEX_CHAPTER = `<?xml version="1.0" encoding="utf-8"?>
   </html>`
 
 describe("EpubReader chapter render routing", () => {
-  it("emits section rendered hooks for canvas and dom render paths", async () => {
-    const container = document.createElement("div")
-    Object.defineProperty(container, "clientWidth", {
-      configurable: true,
-      value: 320
-    })
-    Object.defineProperty(container, "clientHeight", {
-      configurable: true,
-      value: 480
-    })
-    document.body.appendChild(container)
-
-    const onSectionRendered = vi.fn()
-    const simpleInput = createSharedChapterRenderInput({
-      href: "OPS/simple.xhtml",
-      content: SIMPLE_CHAPTER
-    })
-    const complexInput = createSharedChapterRenderInput({
-      href: "OPS/complex.xhtml",
-      content: COMPLEX_CHAPTER
-    })
-    const simpleSection: SectionDocument = {
-      ...toCanvasChapterRenderInput(simpleInput).section,
-      id: "section-1"
-    }
-    const complexSection: SectionDocument = {
-      ...toCanvasChapterRenderInput(complexInput).section,
-      id: "section-2"
-    }
-
-    const book: Book = {
-      metadata: { title: "Rendered Hooks" },
-      manifest: [],
-      spine: [
-        { idref: "item-1", href: simpleSection.href, linear: true },
-        { idref: "item-2", href: complexSection.href, linear: true }
-      ],
-      toc: [],
-      sections: [simpleSection, complexSection]
-    }
-
-    const reader = new EpubReader({
-      container,
-      mode: "scroll",
-      onSectionRendered
-    })
-    ;(
-      reader as unknown as {
-        book: Book
-        chapterRenderInputs: ReturnType<typeof createSharedChapterRenderInput>[]
-      }
-    ).book = book
-    ;(
-      reader as unknown as {
-        book: Book
-        chapterRenderInputs: ReturnType<typeof createSharedChapterRenderInput>[]
-      }
-    ).chapterRenderInputs = [simpleInput, complexInput]
-
-    await reader.render()
-
-    expect(onSectionRendered).toHaveBeenCalledWith(
-      expect.objectContaining({
-        spineIndex: 0,
-        sectionId: "section-1",
-        sectionHref: "OPS/simple.xhtml",
-        backend: "canvas",
-        mode: "scroll",
-        isCurrent: true
+  it.each([
+    [undefined, "canvas", "dom"],
+    ["hybrid", "canvas", "dom"],
+    ["dom", "dom", "dom"],
+    ["canvas", "canvas", "canvas"]
+  ] as const)(
+    "reports the backend selected by strategy %s",
+    async (renderStrategy, simpleBackend, complexBackend) => {
+      const container = document.createElement("div")
+      Object.defineProperty(container, "clientWidth", {
+        configurable: true,
+        value: 320
       })
-    )
+      Object.defineProperty(container, "clientHeight", {
+        configurable: true,
+        value: 480
+      })
+      document.body.appendChild(container)
 
-    await reader.goToLocation({
-      spineIndex: 1,
-      progressInSection: 0
-    })
+      const onSectionRendered = vi.fn()
+      const simpleInput = createSharedChapterRenderInput({
+        href: "OPS/simple.xhtml",
+        content: SIMPLE_CHAPTER
+      })
+      const complexInput = createSharedChapterRenderInput({
+        href: "OPS/complex.xhtml",
+        content: COMPLEX_CHAPTER
+      })
+      const simpleSection: SectionDocument = {
+        ...toCanvasChapterRenderInput(simpleInput).section,
+        id: "section-1"
+      }
+      const complexSection: SectionDocument = {
+        ...toCanvasChapterRenderInput(complexInput).section,
+        id: "section-2"
+      }
 
-    expect(onSectionRendered).toHaveBeenCalledWith(
-      expect.objectContaining({
+      const book: Book = {
+        metadata: { title: "Rendered Hooks" },
+        manifest: [],
+        spine: [
+          { idref: "item-1", href: simpleSection.href, linear: true },
+          { idref: "item-2", href: complexSection.href, linear: true }
+        ],
+        toc: [],
+        sections: [simpleSection, complexSection]
+      }
+
+      const options = {
+        container,
+        mode: "scroll" as const,
+        onSectionRendered,
+        ...(renderStrategy ? { renderStrategy } : {})
+      }
+      const reader = new EpubReader(options)
+      // Changing the original options must not switch the instance's strategy.
+      Object.assign(options, { renderStrategy: "hybrid" })
+      ;(
+        reader as unknown as {
+          book: Book
+          chapterRenderInputs: ReturnType<
+            typeof createSharedChapterRenderInput
+          >[]
+        }
+      ).book = book
+      ;(
+        reader as unknown as {
+          book: Book
+          chapterRenderInputs: ReturnType<
+            typeof createSharedChapterRenderInput
+          >[]
+        }
+      ).chapterRenderInputs = [simpleInput, complexInput]
+
+      await reader.render()
+
+      expect(onSectionRendered).toHaveBeenCalledWith(
+        expect.objectContaining({
+          spineIndex: 0,
+          sectionId: "section-1",
+          sectionHref: "OPS/simple.xhtml",
+          backend: simpleBackend,
+          mode: "scroll",
+          isCurrent: true
+        })
+      )
+
+      await reader.goToLocation({
         spineIndex: 1,
-        sectionId: "section-2",
-        sectionHref: "OPS/complex.xhtml",
-        backend: "dom",
-        mode: "scroll",
-        isCurrent: true,
-        contentElement: expect.any(HTMLElement)
+        progressInSection: 0
       })
-    )
-  })
+
+      expect(onSectionRendered).toHaveBeenCalledWith(
+        expect.objectContaining({
+          spineIndex: 1,
+          sectionId: "section-2",
+          sectionHref: "OPS/complex.xhtml",
+          backend: complexBackend,
+          mode: "scroll",
+          isCurrent: true,
+          ...(complexBackend === "dom"
+            ? { contentElement: expect.any(HTMLElement) }
+            : {})
+        })
+      )
+      reader.destroy()
+      container.remove()
+    }
+  )
 
   it("sanitizes active content when a high-risk chapter routes to the dom backend", async () => {
     const container = document.createElement("div")

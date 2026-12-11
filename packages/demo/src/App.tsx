@@ -214,6 +214,9 @@ export function App(): JSX.Element {
           </span>
         </label>
       </header>
+      {snapshot.metaText.startsWith("Open failed · ") && (
+        <p role="alert">{snapshot.metaText}</p>
+      )}
 
       <section className="reading-viewport">
         <section

@@ -38,6 +38,7 @@ import {
   resolveReadingSpreadContext,
   resolveSyntheticSpreadViewportPartition
 } from "./reading-spread"
+import { getCanvasUnsupportedReason } from "./render-strategy"
 import { applyDomDecorations } from "./dom-decoration"
 import { resolveEmbeddedResourceUrl } from "./external-boundary"
 import { buildPageDisplayList, type ReaderPage } from "./paginated-render-plan"
@@ -414,28 +415,16 @@ export class ReaderRuntimeRenderController {
   }
 
   resolveChapterRenderDecision(sectionIndex: number): ChapterRenderDecision {
-    const section = this.reader.book?.sections[sectionIndex]
-    if (section?.renditionLayout === "pre-paginated") {
-      return {
-        mode: "dom",
-        score: 0,
-        reasons: ["fixed-layout-section"]
-      }
+    const strategy = this.reader.renderStrategy
+    if (strategy !== "hybrid") {
+      return { mode: strategy, score: 0, reasons: ["host-render-strategy"] }
     }
 
-    if (
-      section?.presentationRole === "cover" ||
-      section?.presentationRole === "image-page"
-    ) {
-      return {
-        mode: "dom",
-        score: 0,
-        reasons: [
-          section.presentationRole === "cover"
-            ? "cover-section"
-            : "image-page-section"
-        ]
-      }
+    const reason = getCanvasUnsupportedReason(
+      this.reader.book?.sections[sectionIndex]
+    )
+    if (reason) {
+      return { mode: "dom", score: 0, reasons: [reason] }
     }
 
     const input = this.reader.chapterRenderInputs[sectionIndex]

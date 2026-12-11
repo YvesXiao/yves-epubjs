@@ -27,7 +27,11 @@ import type {
   TocTarget,
   TypographyOptions
 } from "../model/types"
-import { createSharedChapterRenderInput } from "./chapter-render-input"
+import { createDeferredChapterRenderInput } from "./chapter-render-input"
+import {
+  getCanvasUnsupportedReason,
+  UnsupportedCanvasSectionError
+} from "./render-strategy"
 import { flattenTocTargets, resolveBookHrefLocator } from "./navigation-target"
 import { normalizeLocator } from "./locator"
 import {
@@ -47,12 +51,31 @@ import {
   buildSectionAccessibilitySnapshot
 } from "./accessibility"
 import { classifyNavigationHref } from "./external-boundary"
-import { buildSearchResultsForSection } from "./search-results"
+import { prepareSectionSearch } from "./search-results"
 import * as readerRuntimeHelpers from "./reader-runtime-helpers"
 import type {
   PaginationInfo,
   ReaderRuntimeHost
 } from "./reader-runtime-controller"
+
+type ReaderPreferencesHost = Pick<
+  ReaderRuntimeHost,
+  | "operationSession"
+  | "getSettings"
+  | "getPreferences"
+  | "book"
+  | "captureModeSwitchLocator"
+  | "viewSession"
+  | "applyContainerTheme"
+  | "waitForFonts"
+  | "pages"
+  | "measuredDomPaginationBySectionId"
+  | "pendingModeSwitchLocator"
+  | "applyPendingModeSwitchLocator"
+  | "renderCurrentSection"
+  | "events"
+>
+
 export class ReaderRuntimeApiController {
   private readonly reader: ReaderRuntimeHost
 
@@ -61,9 +84,9 @@ export class ReaderRuntimeApiController {
   }
 
   async open(input: EpubInput): Promise<Book> {
-    const publicationVersion = this.reader.operationSession.beginPublication()
+    const requestVersion = this.reader.operationSession.beginOpenRequest()
     const normalized = await normalizeEpubInput(input)
-    this.reader.operationSession.assertCurrentPublication(publicationVersion)
+    this.reader.operationSession.assertCurrentOpenRequest(requestVersion)
     const parserInput = {
       data: normalized.data
     } as {
@@ -76,11 +99,20 @@ export class ReaderRuntimeApiController {
     }
 
     const parsed = await this.reader.parser.parseDetailed(parserInput)
-    this.reader.operationSession.assertCurrentPublication(publicationVersion)
-    this.reader.layoutEngine.clearCache()
-    const chapterRenderInputs = parsed.sectionContents.map((entry) =>
-      createSharedChapterRenderInput(entry)
+    this.reader.operationSession.assertCurrentOpenRequest(requestVersion)
+    if (this.reader.renderStrategy === "canvas") {
+      for (const section of parsed.book.sections) {
+        const reason = getCanvasUnsupportedReason(section)
+        if (reason) {
+          throw new UnsupportedCanvasSectionError(section.href, reason)
+        }
+      }
+    }
+    const chapterRenderInputs = parsed.sectionContents.map(
+      createDeferredChapterRenderInput
     )
+    this.reader.operationSession.commitPublication(requestVersion)
+    this.reader.layoutEngine.clearCache()
     this.reader.documentSession.resetForOpen({
       book: parsed.book,
       sourceName: normalized.sourceName ?? null,
@@ -298,7 +330,8 @@ export class ReaderRuntimeApiController {
   }
 
   async search(query: string): Promise<SearchResult[]> {
-    if (!this.reader.book || !query.trim()) {
+    const searchSection = this.reader.book ? prepareSectionSearch(query) : null
+    if (!this.reader.book || !searchSection) {
       this.reader.decorationManager.clearExplicitGroup("search-results")
       if (this.reader.book) {
         this.reader.renderCurrentSection("preserve")
@@ -315,11 +348,7 @@ export class ReaderRuntimeApiController {
         continue
       }
 
-      const sectionResults = buildSearchResultsForSection({
-        section,
-        spineIndex: index,
-        query
-      })
+      const sectionResults = searchSection(section, index)
       for (const result of sectionResults) {
         results.push(result)
         searchDecorations.push({
@@ -658,12 +687,20 @@ export class ReaderRuntimeApiController {
     return this.reader.navigationController.resolveHrefLocator(href)
   }
 
-  async applyPreferences(
+  applyPreferences(preferences: ReaderPreferences): Promise<ReaderSettings> {
+    return ReaderRuntimeApiController.applyPreferencesTo(
+      this.reader,
+      preferences
+    )
+  }
+
+  private static async applyPreferencesTo(
+    reader: ReaderPreferencesHost,
     preferences: ReaderPreferences
   ): Promise<ReaderSettings> {
-    const publicationVersion = this.reader.operationSession.capturePublication()
+    const publicationVersion = reader.operationSession.capturePublication()
     const nextPreferences = normalizeReaderPreferences(preferences)
-    const previousSettings = this.reader.getSettings()
+    const previousSettings = reader.getSettings()
     const nextSettings = resolveReaderSettings(
       nextPreferences,
       DEFAULT_READER_SETTINGS
@@ -695,57 +732,53 @@ export class ReaderRuntimeApiController {
       themeChanged ||
       typographyChanged
     const capturedModeSwitchLocator =
-      modeChanged && this.reader.book
-        ? this.reader.captureModeSwitchLocator()
-        : null
+      modeChanged && reader.book ? reader.captureModeSwitchLocator() : null
 
-    this.reader.viewSession.applySettings({
+    reader.viewSession.applySettings({
       preferences: nextPreferences,
       settings: nextSettings
     })
-    this.reader.applyContainerTheme()
+    reader.applyContainerTheme()
 
     if (didChange) {
-      await this.reader.waitForFonts()
-      if (
-        !this.reader.operationSession.isCurrentPublication(publicationVersion)
-      ) {
-        return this.reader.getSettings()
+      await reader.waitForFonts()
+      if (!reader.operationSession.isCurrentPublication(publicationVersion)) {
+        return reader.getSettings()
       }
-      this.reader.pages = []
-      this.reader.measuredDomPaginationBySectionId.clear()
-      if (this.reader.book) {
-        this.reader.pendingModeSwitchLocator = capturedModeSwitchLocator
-        this.reader.applyPendingModeSwitchLocator()
+      reader.pages = []
+      reader.measuredDomPaginationBySectionId.clear()
+      if (reader.book) {
+        reader.pendingModeSwitchLocator = capturedModeSwitchLocator
+        reader.applyPendingModeSwitchLocator()
         try {
-          this.reader.renderCurrentSection(
+          reader.renderCurrentSection(
             modeChanged || publisherStylesChanged || experimentalRtlChanged
               ? "relocate"
               : "preserve"
           )
         } finally {
-          this.reader.pendingModeSwitchLocator = null
+          reader.pendingModeSwitchLocator = null
         }
       }
     }
 
-    const settings = this.reader.getSettings()
+    const settings = reader.getSettings()
     if (didChange) {
-      this.reader.events.emit("preferencesChanged", {
-        preferences: this.reader.getPreferences(),
+      reader.events.emit("preferencesChanged", {
+        preferences: reader.getPreferences(),
         settings
       })
     }
     if (themeChanged) {
-      this.reader.events.emit("themeChanged", { theme: { ...settings.theme } })
+      reader.events.emit("themeChanged", { theme: { ...settings.theme } })
     }
     if (typographyChanged) {
-      this.reader.events.emit("typographyChanged", {
+      reader.events.emit("typographyChanged", {
         typography: { ...settings.typography }
       })
     }
     if (modeChanged) {
-      this.reader.events.emit("rendered", { mode: settings.mode })
+      reader.events.emit("rendered", { mode: settings.mode })
     }
 
     return settings

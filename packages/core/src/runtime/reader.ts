@@ -34,6 +34,7 @@ import type {
   ReadingSpreadContext,
   ReaderOptions,
   ReaderPreferences,
+  ReaderRenderStrategy,
   ReaderSelectionHighlightState,
   ReaderSettings,
   ReaderSpreadMode,
@@ -472,7 +473,10 @@ export class EpubReader {
     this.renderSession.lastPresentationRenderSignature = value
   }
 
+  protected readonly renderStrategy: ReaderRenderStrategy
+
   constructor(protected readonly options: ReaderOptions = {}) {
+    this.renderStrategy = options.renderStrategy ?? "hybrid"
     const preferences = mergeReaderPreferences(
       {
         ...(options.mode ? { mode: options.mode } : {}),

@@ -6,11 +6,22 @@ export class ReaderOperationCancelledError extends Error {
 }
 
 export class ReaderOperationSession {
+  private openRequestVersion = 0
   private publicationVersion = 0
 
-  beginPublication(): number {
+  beginOpenRequest(): number {
+    return ++this.openRequestVersion
+  }
+
+  assertCurrentOpenRequest(version: number): void {
+    if (version !== this.openRequestVersion) {
+      throw new ReaderOperationCancelledError()
+    }
+  }
+
+  commitPublication(version: number): void {
+    this.assertCurrentOpenRequest(version)
     this.publicationVersion += 1
-    return this.publicationVersion
   }
 
   capturePublication(): number {
@@ -18,16 +29,11 @@ export class ReaderOperationSession {
   }
 
   invalidatePublication(): void {
+    this.openRequestVersion += 1
     this.publicationVersion += 1
   }
 
   isCurrentPublication(version: number): boolean {
     return version === this.publicationVersion
-  }
-
-  assertCurrentPublication(version: number): void {
-    if (!this.isCurrentPublication(version)) {
-      throw new ReaderOperationCancelledError()
-    }
   }
 }

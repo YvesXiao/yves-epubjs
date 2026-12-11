@@ -742,9 +742,13 @@ export type ReaderEventMap = {
 
 export type ReaderEvent = keyof ReaderEventMap
 
+export type ReaderRenderStrategy = "hybrid" | "dom" | "canvas"
+
 export type ReaderOptions = {
   container?: HTMLElement
   canvas?: HTMLCanvasElement
+  /** Chapter output backend, fixed at construction. Defaults to hybrid. */
+  renderStrategy?: ReaderRenderStrategy
   preferences?: ReaderPreferences
   mode?: ReadingMode
   theme?: Partial<Theme>

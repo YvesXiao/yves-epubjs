@@ -2,6 +2,7 @@ import "./polyfills"
 
 export * from "./model/types"
 export * from "./runtime/reader"
+export { UnsupportedCanvasSectionError } from "./runtime/render-strategy"
 export * from "./runtime/bookmark"
 export * from "./runtime/annotation"
 export * from "./runtime/locator"
@@ -14,7 +15,14 @@ export * from "./runtime/image-render-classification"
 export * from "./runtime/chapter-preprocess"
 export * from "./runtime/chapter-analysis-input"
 export * from "./runtime/chapter-render-decision"
-export * from "./runtime/chapter-render-input"
+export {
+  createSharedChapterRenderInput,
+  toCanvasChapterRenderInput,
+  toDomChapterRenderInput,
+  type SharedChapterRenderInput,
+  type CanvasChapterRenderInput,
+  type DomChapterRouteInput
+} from "./runtime/chapter-render-input"
 export * from "./runtime/chapter-render-analyzer"
 export * from "./runtime/chapter-render-decision-cache"
 export * from "./container/resource-container"

@@ -33,6 +33,7 @@ import type {
   ReadingProgressSnapshot,
   ReadingSpreadContext,
   ReaderOptions,
+  ReaderRenderStrategy,
   ReaderPreferences,
   ReaderSelectionHighlightState,
   ReaderSettings,
@@ -108,6 +109,7 @@ export type ReaderTextSelection = Omit<
 
 export interface ReaderRuntimeHost {
   options: ReaderOptions
+  readonly renderStrategy: ReaderRenderStrategy
   parser: BookParser
   events: EventEmitter<ReaderEventMap>
   operationSession: ReaderOperationSession

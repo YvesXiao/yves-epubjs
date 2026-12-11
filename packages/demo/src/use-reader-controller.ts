@@ -250,8 +250,13 @@ export function useReaderController(
       return
     }
 
+    const strategy = new URLSearchParams(window.location.search).get(
+      "renderStrategy"
+    )
     const reader = new EpubReader({
       container,
+      renderStrategy:
+        strategy === "dom" || strategy === "canvas" ? strategy : "hybrid",
       onExternalLink: ({ href }) => {
         openExternalLink(href)
       }
