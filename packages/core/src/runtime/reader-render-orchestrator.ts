@@ -217,14 +217,15 @@ export class ReaderRenderOrchestrator {
         const locatorSection = locator
           ? book.sections[locator.spineIndex]
           : null
-        const preservedOtherSection = Boolean(
-          preservedScrollAnchor?.sectionId &&
-          locatorSection &&
-          preservedScrollAnchor.sectionId !== locatorSection.id
-        )
+        // A preserved viewport can belong to a different chapter or to the
+        // gap between them. An explicit locator must not override its offset.
+        const preserveViewportOffset =
+          preservedScrollAnchor !== null &&
+          (!preservedScrollAnchor.sectionId ||
+            preservedScrollAnchor.sectionId !== locatorSection?.id)
         if (
           locator?.anchorId &&
-          !preservedOtherSection &&
+          !preserveViewportOffset &&
           this.dependencies.scrollToLocatorAnchor()
         ) {
           this.dependencies.syncCurrentPageFromSection()
@@ -235,7 +236,7 @@ export class ReaderRenderOrchestrator {
           })
           return
         }
-        if (locator?.blockId || (locator?.anchorId && preservedOtherSection)) {
+        if (locator?.blockId || (locator?.anchorId && preserveViewportOffset)) {
           this.dependencies.syncCurrentPageFromSection()
           this.dependencies.updateLocator({
             ...locator,

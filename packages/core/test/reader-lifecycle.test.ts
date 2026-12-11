@@ -162,56 +162,59 @@ describe("EpubReader lifecycle", () => {
     }
   )
 
-  it("preserves the viewport offset and explicit anchor across a chapter boundary", async () => {
-    const first = createParseResult("first")
-    const second = createParseResult("second")
-    first.book.spine.push(...second.book.spine)
-    first.book.sections.push(...second.book.sections)
-    first.sectionContents.push(...second.sectionContents)
-    vi.spyOn(BookParser.prototype, "parseDetailed").mockResolvedValue(first)
-    const container = document.createElement("div")
-    const anchor = { spineIndex: 1, anchorId: "start", progressInSection: 0 }
-    const realign = vi.fn(() => {
-      container.scrollTop = 316
-      return true
-    })
-    class TestReader extends EpubReader {
-      preserveAfterLayout() {
-        this.currentSectionIndex = 1
-        this.updateLocator(anchor)
-        this.renderCurrentSection("preserve")
-      }
+  it.each(["first", ""])(
+    "preserves the viewport when its section ID is %j",
+    async (sectionId) => {
+      const first = createParseResult("first")
+      const second = createParseResult("second")
+      first.book.spine.push(...second.book.spine)
+      first.book.sections.push(...second.book.sections)
+      first.sectionContents.push(...second.sectionContents)
+      vi.spyOn(BookParser.prototype, "parseDetailed").mockResolvedValue(first)
+      const container = document.createElement("div")
+      const anchor = { spineIndex: 1, anchorId: "start", progressInSection: 0 }
+      const realign = vi.fn(() => {
+        container.scrollTop = 316
+        return true
+      })
+      class TestReader extends EpubReader {
+        preserveAfterLayout() {
+          this.currentSectionIndex = 1
+          this.updateLocator(anchor)
+          this.renderCurrentSection("preserve")
+        }
 
-      protected override captureScrollAnchor() {
-        return {
-          sectionId: "first",
-          offsetWithinSection: 284,
-          fallbackScrollTop: 284
+        protected override captureScrollAnchor() {
+          return {
+            sectionId,
+            offsetWithinSection: 284,
+            fallbackScrollTop: 284
+          }
+        }
+
+        protected override renderScrollableCanvas() {
+          container.scrollTop = 0
+        }
+
+        protected override restoreScrollAnchor() {
+          container.scrollTop = 284
+        }
+
+        protected override scrollToLocatorAnchor() {
+          return realign()
         }
       }
+      const reader = new TestReader({ container, mode: "scroll" })
+      await reader.open(new Uint8Array([1]))
 
-      protected override renderScrollableCanvas() {
-        container.scrollTop = 0
-      }
+      reader.preserveAfterLayout()
 
-      protected override restoreScrollAnchor() {
-        container.scrollTop = 284
-      }
-
-      protected override scrollToLocatorAnchor() {
-        return realign()
-      }
+      expect(container.scrollTop).toBe(284)
+      expect(reader.getCurrentLocation()).toMatchObject(anchor)
+      expect(realign).not.toHaveBeenCalled()
+      reader.destroy()
     }
-    const reader = new TestReader({ container, mode: "scroll" })
-    await reader.open(new Uint8Array([1]))
-
-    reader.preserveAfterLayout()
-
-    expect(container.scrollTop).toBe(284)
-    expect(reader.getCurrentLocation()).toMatchObject(anchor)
-    expect(realign).not.toHaveBeenCalled()
-    reader.destroy()
-  })
+  )
 
   it("finishes the old book's mode switch after strict Canvas rejects a new book", async () => {
     const previous = createParseResult("previous")
