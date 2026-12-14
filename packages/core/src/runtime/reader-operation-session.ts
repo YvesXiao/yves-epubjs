@@ -13,8 +13,12 @@ export class ReaderOperationSession {
     return ++this.openRequestVersion
   }
 
+  isCurrentOpenRequest(version: number): boolean {
+    return version === this.openRequestVersion
+  }
+
   assertCurrentOpenRequest(version: number): void {
-    if (version !== this.openRequestVersion) {
+    if (!this.isCurrentOpenRequest(version)) {
       throw new ReaderOperationCancelledError()
     }
   }

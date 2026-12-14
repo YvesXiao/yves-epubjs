@@ -5,7 +5,18 @@ export * from "./runtime/reader"
 export { UnsupportedCanvasSectionError } from "./runtime/render-strategy"
 export * from "./runtime/bookmark"
 export * from "./runtime/annotation"
-export * from "./runtime/locator"
+export {
+  deserializeLocator,
+  estimateSectionProgressForBlock,
+  findBlockIdForAnchor,
+  getLocatorPrecision,
+  normalizeLocator,
+  resolveSectionIndexForLocator,
+  restoreLocator,
+  restoreLocatorWithDiagnostics,
+  sectionHasBlockId,
+  serializeLocator
+} from "./runtime/locator"
 export * from "./runtime/preferences"
 export * from "./runtime/publisher-styles"
 export * from "./runtime/reading-language"
@@ -29,7 +40,7 @@ export * from "./container/resource-container"
 export * from "./container/normalize-input"
 export * from "./container/resource-path"
 export * from "./container/resource-mime"
-export * from "./parser/book-parser"
+export { BookParser, type BookParserInput, type BookParseResult } from "./parser/book-parser"
 export * from "./parser/container-parser"
 export * from "./parser/nav-parser"
 export * from "./parser/ncx-parser"

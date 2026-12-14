@@ -706,6 +706,7 @@ export type ReaderEventMap = {
   opened: { book: Book }
   rendered: { mode: ReadingMode }
   relocated: { locator: Locator | null }
+  globalPaginationReady: Record<string, never>
   paginatedCenterTapped: {
     locator: Locator | null
     source: "dom" | "canvas"
@@ -743,6 +744,19 @@ export type ReaderEventMap = {
 export type ReaderEvent = keyof ReaderEventMap
 
 export type ReaderRenderStrategy = "hybrid" | "dom" | "canvas"
+
+export type ReaderOpenOptions = {
+  /** Restored before the first render. An unresolved locator leaves the normal start unchanged. */
+  initialLocator?: Locator | SerializedLocator
+  /** For restored, reflowable DOM books: render nearby pages before computing the full page index. */
+  deferGlobalPagination?: boolean
+  onTargetWindowFallback?: (reason: string) => void
+  /** Opt in to an interactive, temporary DOM view before open() returns the complete Book. */
+  onTargetWindowReady?: (window: {
+    renderAdjacentPage: (target: HTMLElement, direction: -1 | 1) => boolean
+    turn: (direction: -1 | 1) => "moved" | "handoff"
+  }) => void
+}
 
 export type ReaderOptions = {
   container?: HTMLElement

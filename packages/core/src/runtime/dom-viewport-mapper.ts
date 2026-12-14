@@ -489,9 +489,11 @@ function resolveBlockIdForElement(
   const identifiedTarget = element.closest<HTMLElement>(
     "[id], [data-reader-block-id]"
   )
+  // Viewport locators keep their stable XHTML fragment across mode switches.
+  // Annotation ranges use the separate parser id in data-reader-block-id.
   const blockId =
-    identifiedTarget?.dataset.readerBlockId?.trim() ||
-    identifiedTarget?.id?.trim()
+    identifiedTarget?.id?.trim() ||
+    identifiedTarget?.dataset.readerBlockId?.trim()
   if (blockId) {
     return blockId
   }

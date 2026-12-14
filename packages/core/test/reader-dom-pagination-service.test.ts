@@ -6,8 +6,20 @@ import {
   measurePaginatedDomPageOffsets
 } from "../src/runtime/reader-dom-pagination-service"
 import type { ReaderPage } from "../src/runtime/paginated-render-plan"
+import { annotateDomSectionWithBlockIds } from "../src/runtime/reader-runtime-helpers"
 
 describe("ReaderDomPaginationService", () => {
+  it("keeps fragment ids while mapping repeated paragraphs to annotation blocks", () => {
+    const section = createSection()
+    section.anchors.split = "text-1"
+    section.blocks[1] = { ...section.blocks[0]!, id: "text-2" }
+    const root = document.createElement("section")
+    root.innerHTML = '<p id="split">First</p><p>First</p>'
+    annotateDomSectionWithBlockIds(section, root)
+    expect(root.querySelector("#split")?.getAttribute("data-reader-block-id")).toBe("text-1")
+    expect(root.lastElementChild?.getAttribute("data-reader-block-id")).toBe("text-2")
+  })
+
   it("positions a paginated dom section inside its viewport", () => {
     const service = new ReaderDomPaginationService()
     const viewport = document.createElement("div")
@@ -30,6 +42,7 @@ describe("ReaderDomPaginationService", () => {
     })
 
     expect(viewport.style.height).toBe("320px")
+    expect(viewport.dataset.pageNumberInSection).toBe("2")
     expect(sectionElement.style.transform).toBe("translateY(-320px)")
     expect(sectionElement.style.position).toBe("relative")
   })

@@ -38,8 +38,11 @@ export type ReaderPage = {
   blocks: PageBlockSlice[]
 }
 
-export function buildPaginatedPages(options: {
+type PaginationPlanOptions = {
   sections: SectionDocument[]
+  // For a chapter window, page numbers and height-array offsets are window-local.
+  // Spine indexes and section identities always refer to the original book.
+  firstSpineIndex?: number
   currentSectionIndex: number
   sectionLayout: LayoutResult | undefined
   pageHeight: number
@@ -47,18 +50,50 @@ export function buildPaginatedPages(options: {
     section: SectionDocument,
     sectionIndex: number
   ) => LayoutResult
-}): {
+}
+
+type PaginationPlan = {
   pages: ReaderPage[]
   sectionEstimatedHeights: number[]
-} {
+}
+
+export function buildPaginatedPages(
+  options: PaginationPlanOptions
+): PaginationPlan {
+  const chapters = paginateChapters(options)
+  for (let step = chapters.next(); ; step = chapters.next()) {
+    if (step.done) return step.value
+  }
+}
+
+/** Build privately in chapter-sized steps. The caller owns scheduling and invalidation. */
+export async function buildPaginatedPagesInBackground(
+  options: PaginationPlanOptions,
+  control: { yieldToHost: () => Promise<void>; isCurrent: () => boolean }
+): Promise<PaginationPlan | null> {
+  const chapters = paginateChapters(options)
+  while (control.isCurrent()) {
+    await control.yieldToHost()
+    if (!control.isCurrent()) return null
+    const step = chapters.next()
+    if (step.done) return control.isCurrent() ? step.value : null
+  }
+  return null
+}
+
+function* paginateChapters(
+  options: PaginationPlanOptions
+): Generator<void, PaginationPlan> {
   const pages: ReaderPage[] = []
   let pageNumber = 1
 
-  for (let index = 0; index < options.sections.length; index += 1) {
-    const section = options.sections[index]
+  for (let offset = 0; offset < options.sections.length; offset += 1) {
+    if (offset > 0) yield
+    const section = options.sections[offset]
     if (!section) {
       continue
     }
+    const index = offset + (options.firstSpineIndex ?? 0)
 
     const layout =
       options.sectionLayout && index === options.currentSectionIndex

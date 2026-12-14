@@ -68,6 +68,8 @@ export class ReaderDomPaginationService {
       Math.min(input.pageHeight, rawVisibleHeight)
     )
     viewport.style.height = `${visibleHeight}px`
+    // The markup may still carry the estimated page from before DOM measurement.
+    viewport.dataset.pageNumberInSection = String(input.page.pageNumberInSection)
     input.sectionElement.style.position = "relative"
     input.sectionElement.style.transform = `translateY(-${targetOffset}px)`
     input.sectionElement.style.transformOrigin = "top left"

@@ -441,6 +441,10 @@ describe("DomChapterRenderer", () => {
     )
     expect(css).toContain("overflow: hidden;")
     expect(css).toContain(
+      ".epub-dom-section:not(.epub-dom-section-fxl) .epub-dom-media-wrapper > img {"
+    )
+    expect(css).toContain("object-fit: contain !important;")
+    expect(css).toContain(
       ".epub-dom-page-viewport .epub-dom-section:not(.epub-dom-section-fxl) .epub-dom-media-wrapper > :where(img, svg, object, video, canvas) {"
     )
     expect(css).toContain(

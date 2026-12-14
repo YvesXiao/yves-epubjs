@@ -32,6 +32,7 @@ import type {
   ReadingNavigationContext,
   ReadingProgressSnapshot,
   ReadingSpreadContext,
+  ReaderOpenOptions,
   ReaderOptions,
   ReaderRenderStrategy,
   ReaderPreferences,
@@ -188,7 +189,7 @@ export interface ReaderRuntimeHost {
   lastLocatorRestoreDiagnostics: LocatorRestoreDiagnostics | null
   lastFixedLayoutRenderSignature: string | null
   lastPresentationRenderSignature: string | null
-  open(input: EpubInput): Promise<Book>
+  open(input: EpubInput, options?: ReaderOpenOptions): Promise<Book>
   render(): Promise<void>
   next(): Promise<void>
   prev(): Promise<void>
@@ -617,21 +618,19 @@ export class ReaderRuntimeController {
 
   constructor(reader: unknown) {
     this.reader = reader as ReaderRuntimeHost
-    this.runtimeApiController = new ReaderRuntimeApiController(this.reader)
+    this.paginationController = new ReaderRuntimePaginationController(this.reader)
+    this.runtimeApiController = new ReaderRuntimeApiController(this.reader, this.paginationController)
     this.runtimeInteractionController = new ReaderRuntimeInteractionController(
       this.reader
     )
     this.renderController = new ReaderRuntimeRenderController(this.reader)
-    this.paginationController = new ReaderRuntimePaginationController(
-      this.reader
-    )
     this.scrollController = new ReaderRuntimeScrollController(this.reader)
     this.selectionAnnotationController =
       new ReaderRuntimeSelectionAnnotationController(this.reader)
   }
 
-  async open(input: EpubInput): Promise<Book> {
-    return this.runtimeApiController.open(input)
+  async open(input: EpubInput, options?: ReaderOpenOptions): Promise<Book> {
+    return this.runtimeApiController.open(input, options)
   }
 
   async render(): Promise<void> {
@@ -962,6 +961,10 @@ export class ReaderRuntimeController {
     return this.runtimeApiController.getTypography()
   }
 
+  isGlobalPaginationReady(): boolean {
+    return this.paginationController.isGlobalPaginationReady()
+  }
+
   getPaginationInfo(): PaginationInfo {
     return this.runtimeApiController.getPaginationInfo()
   }
@@ -1029,6 +1032,10 @@ export class ReaderRuntimeController {
 
   renderDomSection(section: SectionDocument, renderVersion: number): void {
     return this.renderController.renderDomSection(section, renderVersion)
+  }
+
+  renderAdjacentPage(target: HTMLElement, direction: -1 | 1): boolean {
+    return this.renderController.renderAdjacentPage(target, direction)
   }
 
   renderPaginatedDomSpread(page: ReaderPage, renderVersion: number): void {

@@ -89,14 +89,26 @@ export function restoreLocatorWithDiagnostics(input: {
   book: Book
   locator: Locator | SerializedLocator
 }): { locator: Locator | null; diagnostics: LocatorRestoreDiagnostics } {
-  const serialized = isSerializedLocator(input.locator)
-    ? input.locator
-    : serializeLocator({ locator: input.locator, book: input.book })
+  return restoreLocatorFromSections({
+    sections: input.book.sections,
+    readSection: (index) => input.book.sections[index],
+    locator: input.locator
+  })
+}
+
+type LocatorSectionIndex = readonly Pick<SectionDocument, "href">[]
+
+export function restoreLocatorFromSections(input: {
+  sections: LocatorSectionIndex
+  readSection: (index: number) => SectionDocument | undefined
+  locator: Locator | SerializedLocator
+}): { locator: Locator | null; diagnostics: LocatorRestoreDiagnostics } {
+  const serialized = toRestoreLocator(input.sections, input.locator)
   const requestedPrecision = getLocatorPrecision(serialized)
   const cfi = normalizeOptionalLocatorString(serialized.cfi)
   const parsedCfi = cfi ? parseLocatorCfi(cfi) : null
   const sectionMatch = resolveSectionMatch({
-    book: input.book,
+    sections: input.sections,
     locator: serialized,
     parsedCfi
   })
@@ -119,7 +131,7 @@ export function restoreLocatorWithDiagnostics(input: {
     }
   }
 
-  const section = input.book.sections[sectionIndex]
+  const section = input.readSection(sectionIndex)
   if (!section) {
     return {
       locator: null,
@@ -271,22 +283,33 @@ export function resolveSectionIndexForLocator(
   book: Book,
   locator: Locator | SerializedLocator
 ): number {
-  return resolveSectionMatch({
-    book,
-    locator,
-    parsedCfi: normalizeOptionalLocatorString(locator.cfi)
-      ? parseLocatorCfi(normalizeOptionalLocatorString(locator.cfi)!)
-      : null
-  }).index
+  return matchLocatorSection(book.sections, locator)
+}
+
+// Match exactly as restoration does, including href derived from an in-memory locator.
+export function resolveIndexedRestoreSection(sections: LocatorSectionIndex, locator: Locator | SerializedLocator): number {
+  return matchLocatorSection(sections, toRestoreLocator(sections, locator))
+}
+
+function toRestoreLocator(sections: LocatorSectionIndex, locator: Locator | SerializedLocator): SerializedLocator {
+  if (isSerializedLocator(locator)) return locator
+  const normalized = normalizeLocator(locator)
+  const href = sections[normalized.spineIndex]?.href
+  return { ...normalized, ...(href ? { href } : {}) }
+}
+
+function matchLocatorSection(sections: LocatorSectionIndex, locator: Locator | SerializedLocator): number {
+  const cfi = normalizeOptionalLocatorString(locator.cfi)
+  return resolveSectionMatch({ sections, locator, parsedCfi: cfi ? parseLocatorCfi(cfi) : null }).index
 }
 
 function resolveSectionMatch(input: {
-  book: Book
+  sections: LocatorSectionIndex
   locator: Locator | SerializedLocator
   parsedCfi: ParsedLocatorCfi | null
 }): { index: number; matchedBy?: "cfi" | "href" | "spineIndex" } {
   const cfiSectionIndex = resolveSectionIndexFromCfi(
-    input.book,
+    input.sections.length,
     input.parsedCfi
   )
   if (cfiSectionIndex >= 0) {
@@ -302,7 +325,7 @@ function resolveSectionMatch(input: {
       : undefined
   if (href) {
     const normalizedTargetHref = normalizeBookHref(href)
-    const hrefIndex = input.book.sections.findIndex((section) => {
+    const hrefIndex = input.sections.findIndex((section) => {
       const normalizedSectionHref = normalizeBookHref(section.href)
       return (
         normalizedSectionHref === normalizedTargetHref ||
@@ -322,7 +345,7 @@ function resolveSectionMatch(input: {
     const normalizedIndex = normalizeLocatorSpineIndex(input.locator.spineIndex)
     return {
       index:
-        normalizedIndex < input.book.sections.length ? normalizedIndex : -1,
+        normalizedIndex < input.sections.length ? normalizedIndex : -1,
       matchedBy: "spineIndex"
     }
   }
@@ -577,7 +600,7 @@ function parseLocatorCfi(cfi: string): ParsedLocatorCfi | null {
 }
 
 function resolveSectionIndexFromCfi(
-  book: Book,
+  sectionCount: number,
   parsedCfi: ParsedLocatorCfi | null
 ): number {
   if (!parsedCfi || !isFiniteLocatorNumber(parsedCfi.spineIndex)) {
@@ -585,7 +608,7 @@ function resolveSectionIndexFromCfi(
   }
 
   const spineIndex = normalizeLocatorSpineIndex(parsedCfi.spineIndex)
-  return spineIndex < book.sections.length ? spineIndex : -1
+  return spineIndex < sectionCount ? spineIndex : -1
 }
 
 function resolveCfiTarget(

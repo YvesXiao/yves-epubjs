@@ -282,10 +282,17 @@ export function annotateDomSectionWithBlockIds(
     })
   )
 
+  const blockIndexes = new Map(blocks.map((block, index) => [block.id, index]))
   let searchStartIndex = 0
   for (const element of elements) {
-    if (element.id.trim()) {
-      element.dataset.readerBlockId = element.id.trim()
+    // XHTML ids address fragments. Text ranges use the parser's block ids.
+    const anchor = element.id.trim()
+    const index = anchor
+      ? blockIndexes.get(section.anchors[anchor] ?? anchor)
+      : undefined
+    if (index !== undefined) {
+      element.dataset.readerBlockId = blocks[index]!.id
+      searchStartIndex = Math.max(searchStartIndex, index + 1)
       continue
     }
 

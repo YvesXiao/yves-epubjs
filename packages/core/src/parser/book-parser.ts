@@ -30,8 +30,28 @@ export type BookParseResult = {
   }>
 }
 
+type BookIndex = Omit<Book, "sections">
+export type ParsedSection = {
+  section: Book["sections"][number]
+  content: BookParseResult["sectionContents"][number]
+}
+
+type SectionReadScheduler = {
+  yieldToHost: () => Promise<void>
+  isCurrent: () => boolean
+}
+
+export type BookSectionSession = {
+  index: BookIndex
+  resources: ResourceContainer
+  // The section keeps its original index and anchors. Cover role is finalized by readAll.
+  readSection: (spineIndex: number) => Promise<ParsedSection>
+  readAll: () => Promise<BookParseResult>
+  readAllInBackground: (scheduler: SectionReadScheduler) => Promise<BookParseResult | null>
+}
+
 export class BookParser {
-  async parseDetailed(input: BookParserInput): Promise<BookParseResult> {
+  async openSectionSession(input: BookParserInput): Promise<BookSectionSession> {
     const container = await ZipResourceContainer.fromZip(input.data)
     const containerXml = await container.readText("META-INF/container.xml")
     const packageDocument = parseContainerXml(containerXml)
@@ -54,112 +74,113 @@ export class BookParser {
             ncxManifestItem.href
           )
         : []
-    const stylesheetCache = new CssAstCache()
-    const sectionContents = await Promise.all(
-      opf.spine.map(async (spineItem, index) => {
-        const sectionXml = await container.readText(spineItem.href)
-        const linkedStyleSheets = await loadChapterStyleSheets({
-          sectionHref: spineItem.href,
-          sectionXml,
-          manifest: opf.manifest,
-          cache: stylesheetCache,
-          readText: (href) => container.readText(href)
-        })
-        return {
-          href: spineItem.href,
-          content: sectionXml,
-          linkedStyleSheets,
-          index
-        }
-      })
-    )
-    const sections = sectionContents.map((entry) => {
-      const spineItem = opf.spine[entry.index]
-      if (!spineItem) {
-        throw new Error(`Missing spine item at index ${entry.index}`)
-      }
+    const { metadata, manifest, spine } = opf
+    return createSectionSession({ metadata, manifest, spine, toc }, container)
+  }
 
-      const section = parseSpineContentDocument({
-        href: spineItem.href,
-        content: entry.content,
-        stylesheets: entry.linkedStyleSheets.map(
-          (stylesheet) => stylesheet.ast
-        ),
-        ...(spineItem.mediaType ? { mediaType: spineItem.mediaType } : {})
-      })
-      const renditionLayout =
-        spineItem.renditionLayout ?? opf.metadata.renditionLayout
-      return {
-        ...section,
-        id: `section-${entry.index + 1}`,
-        ...(renditionLayout ? { renditionLayout } : {}),
-        ...(opf.metadata.renditionSpread
-          ? { renditionSpread: opf.metadata.renditionSpread }
-          : {}),
-        ...(spineItem.pageSpreadPlacement
-          ? { pageSpreadPlacement: spineItem.pageSpreadPlacement }
-          : {}),
-        ...((section.renditionViewport ?? opf.metadata.renditionViewport)
-          ? {
-              renditionViewport:
-                section.renditionViewport ?? opf.metadata.renditionViewport
-            }
-          : {})
-      }
-    })
-
-    // Prefer the declared cover image when available. If metadata is incomplete,
-    // fall back to the first section that is effectively a single image page.
-    const coverSectionIndex = resolveCoverSectionIndex(
-      sections,
-      opf.metadata.coverImageHref
-    )
-    if (typeof coverSectionIndex === "number") {
-      const section = sections[coverSectionIndex]
-      if (section) {
-        sections[coverSectionIndex] = {
-          ...section,
-          presentationRole: "cover"
-        }
-      }
-    }
-
-    // Mark remaining standalone image sections explicitly so downstream render
-    // decisions can preserve their page-like presentation.
-    sections.forEach((section, index) => {
-      if (section.presentationRole || !isSingleImageSection(section.blocks)) {
-        return
-      }
-
-      sections[index] = {
-        ...section,
-        presentationRole: "image-page"
-      }
-    })
-
-    return {
-      book: {
-        metadata: opf.metadata,
-        manifest: opf.manifest,
-        spine: opf.spine,
-        toc,
-        sections
-      },
-      resources: container,
-      sectionContents: sectionContents.map(
-        ({ href, content, linkedStyleSheets }) => ({
-          href,
-          content,
-          linkedStyleSheets
-        })
-      )
-    }
+  async parseDetailed(input: BookParserInput): Promise<BookParseResult> {
+    return (await this.openSectionSession(input)).readAll()
   }
 
   async parse(input: BookParserInput): Promise<Book> {
     const result = await this.parseDetailed(input)
     return result.book
   }
+}
+
+function createSectionSession(
+  index: BookIndex,
+  resources: ResourceContainer
+): BookSectionSession {
+  const stylesheetCache = new CssAstCache()
+  const sectionsByIndex = new Map<number, Promise<ParsedSection>>()
+  const { metadata, manifest, spine } = index
+
+  async function parseSection(spineIndex: number): Promise<ParsedSection> {
+    const item = spine[spineIndex]
+    if (!item) throw new Error(`Missing spine item at index ${spineIndex}`)
+
+    const { href, mediaType, pageSpreadPlacement } = item
+    const content = await resources.readText(href)
+    const linkedStyleSheets = await loadChapterStyleSheets({
+      sectionHref: href,
+      sectionXml: content,
+      manifest,
+      cache: stylesheetCache,
+      readText: (path) => resources.readText(path)
+    })
+    const section = parseSpineContentDocument({
+      href,
+      content,
+      stylesheets: linkedStyleSheets.map(({ ast }) => ast),
+      ...(mediaType ? { mediaType } : {})
+    })
+    const renditionLayout = item.renditionLayout ?? metadata.renditionLayout
+    const renditionViewport = section.renditionViewport ?? metadata.renditionViewport
+    return {
+      section: {
+        ...section,
+        id: `section-${spineIndex + 1}`,
+        ...(renditionLayout ? { renditionLayout } : {}),
+        ...(metadata.renditionSpread ? { renditionSpread: metadata.renditionSpread } : {}),
+        ...(pageSpreadPlacement ? { pageSpreadPlacement } : {}),
+        ...(renditionViewport ? { renditionViewport } : {}),
+        ...(!section.presentationRole && isSingleImageSection(section.blocks)
+          ? { presentationRole: "image-page" }
+          : {})
+      },
+      content: { href, content, linkedStyleSheets }
+    }
+  }
+
+  function readSection(spineIndex: number): Promise<ParsedSection> {
+    const cached = sectionsByIndex.get(spineIndex)
+    if (cached) return cached
+    const pending = parseSection(spineIndex).catch((error: unknown) => {
+      sectionsByIndex.delete(spineIndex)
+      throw error
+    })
+    sectionsByIndex.set(spineIndex, pending)
+    return pending
+  }
+
+  async function readAll(): Promise<BookParseResult> {
+    return finalize(await Promise.all(spine.map((_, i) => readSection(i))))
+  }
+
+  async function readAllInBackground(scheduler: SectionReadScheduler): Promise<BookParseResult | null> {
+    if (!scheduler.isCurrent()) return null
+    const parsed: ParsedSection[] = []
+    for (let i = 0; i < spine.length; i += 1) {
+      try {
+        await scheduler.yieldToHost()
+        if (!scheduler.isCurrent()) return null
+        parsed.push(await readSection(i))
+      } catch (error) {
+        if (!scheduler.isCurrent()) return null
+        throw error
+      }
+      if (!scheduler.isCurrent()) return null
+    }
+    return finalize(parsed)
+  }
+
+  function finalize(parsed: ParsedSection[]): BookParseResult {
+    const sections = parsed.map(({ section }) => section)
+    // A first-image fallback needs the entire spine. Do not relabel a chapter already handed out.
+    const cover = resolveCoverSectionIndex(sections, metadata.coverImageHref)
+    if (cover !== undefined) {
+      const section = sections[cover]
+      if (section) sections[cover] = { ...section, presentationRole: "cover" }
+    }
+    return {
+      book: { ...index, sections },
+      resources,
+      sectionContents: parsed.map(({ content }) => content)
+    }
+  }
+
+  return { index, resources, readSection, readAll, readAllInBackground }
 }
 
 function resolveCoverSectionIndex(

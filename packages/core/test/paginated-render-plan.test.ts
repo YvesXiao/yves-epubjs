@@ -8,6 +8,7 @@ import type { SectionDisplayList } from "../src/renderer/draw-ops"
 import {
   buildPageDisplayList,
   buildPaginatedPages,
+  buildPaginatedPagesInBackground,
   type ReaderPage
 } from "../src/runtime/paginated-render-plan"
 
@@ -50,6 +51,176 @@ describe("paginated render plan", () => {
     expect(plan.pages[0]?.totalPagesInSection).toBe(2)
     expect(plan.pages[1]?.totalPagesInSection).toBe(2)
     expect(plan.sectionEstimatedHeights).toEqual([160])
+  })
+
+  it("paginates a chapter window with original spine indexes and window-local page numbers", () => {
+    const sections = [
+      createSection("section-19", "OPS/19.xhtml"),
+      createSection("section-20", "OPS/20.xhtml")
+    ]
+    const layout = createLayout([
+      {
+        type: "pretext",
+        id: "text-1",
+        kind: "text",
+        lineHeight: 20,
+        textAlign: "start",
+        paddingTop: 0,
+        paddingBottom: 0,
+        paddingLeft: 0,
+        paddingRight: 0,
+        lines: [{ width: 100, height: 40, fragments: [] }],
+        estimatedHeight: 40
+      }
+    ])
+    const layoutCalls: number[] = []
+    const plan = buildPaginatedPages({
+      sections,
+      firstSpineIndex: 18,
+      currentSectionIndex: 19,
+      sectionLayout: layout,
+      pageHeight: 80,
+      getSectionLayout: (_, spineIndex) => {
+        layoutCalls.push(spineIndex)
+        return layout
+      }
+    })
+
+    expect(layoutCalls).toEqual([18])
+    expect(
+      plan.pages.map(({ pageNumber, spineIndex, sectionHref }) => [
+        pageNumber,
+        spineIndex,
+        sectionHref
+      ])
+    ).toEqual([
+      [1, 18, "OPS/19.xhtml"],
+      [2, 19, "OPS/20.xhtml"]
+    ])
+    expect(plan.sectionEstimatedHeights).toEqual([80, 80])
+  })
+
+  it("builds the same global page plan one chapter at a time, including empty and fixed chapters", async () => {
+    const sections = [
+      createSection("empty-first", "OPS/first.xhtml"),
+      {
+        ...createSection("fixed", "OPS/fixed.xhtml"),
+        renditionLayout: "pre-paginated" as const
+      },
+      createSection("empty-later", "OPS/later.xhtml"),
+      createSection("text", "OPS/text.xhtml")
+    ]
+    const content = createLayout([
+      {
+        type: "pretext",
+        id: "text",
+        kind: "text",
+        lineHeight: 20,
+        textAlign: "start",
+        paddingTop: 0,
+        paddingBottom: 0,
+        paddingLeft: 0,
+        paddingRight: 0,
+        lines: Array.from({ length: 3 }, () => ({
+          width: 100,
+          height: 40,
+          fragments: []
+        })),
+        estimatedHeight: 120
+      }
+    ])
+    const options = {
+      sections,
+      currentSectionIndex: 3,
+      sectionLayout: content,
+      pageHeight: 80,
+      getSectionLayout: () => createLayout([])
+    }
+    const scheduled: Array<() => void> = []
+    const calls: number[] = []
+    const pending = buildPaginatedPagesInBackground(
+      {
+        ...options,
+        getSectionLayout: (_, index) => {
+          calls.push(index)
+          return createLayout([])
+        }
+      },
+      {
+        yieldToHost: () =>
+          new Promise<void>((resolve) => scheduled.push(resolve)),
+        isCurrent: () => true
+      }
+    )
+    expect(calls).toEqual([])
+    for (let count = 1; count <= sections.length; count += 1) {
+      expect(scheduled).toHaveLength(1)
+      scheduled.shift()?.()
+      await Promise.resolve()
+      expect(calls).toEqual([0, 1, 2].slice(0, count))
+    }
+    const plan = await pending
+    expect(plan).toEqual(buildPaginatedPages(options))
+    expect(
+      plan?.pages.map(({ pageNumber, spineIndex }) => [pageNumber, spineIndex])
+    ).toEqual([
+      [1, 0],
+      [2, 1],
+      [3, 3],
+      [4, 3]
+    ])
+  })
+
+  it("discards private pages when the publication or viewport changes between chapters", async () => {
+    let current = true
+    let yields = 0
+    const calls: number[] = []
+    const plan = await buildPaginatedPagesInBackground(
+      {
+        sections: [
+          createSection("first", "first.xhtml"),
+          createSection("second", "second.xhtml")
+        ],
+        currentSectionIndex: 0,
+        sectionLayout: undefined,
+        pageHeight: 80,
+        getSectionLayout: (_, index) => {
+          calls.push(index)
+          return createLayout([])
+        }
+      },
+      {
+        yieldToHost: async () => {
+          if (++yields === 2) current = false
+        },
+        isCurrent: () => current
+      }
+    )
+    expect(plan).toBeNull()
+    expect(calls).toEqual([0])
+  })
+
+  it("propagates a chapter layout failure without producing a partial plan", async () => {
+    const calls: number[] = []
+    await expect(
+      buildPaginatedPagesInBackground(
+        {
+          sections: ["first", "broken", "last"].map((id) =>
+            createSection(id, `${id}.xhtml`)
+          ),
+          currentSectionIndex: 0,
+          sectionLayout: undefined,
+          pageHeight: 80,
+          getSectionLayout: (_, index) => {
+            calls.push(index)
+            if (index === 1) throw new Error("chapter layout failed")
+            return createLayout([])
+          }
+        },
+        { yieldToHost: async () => {}, isCurrent: () => true }
+      )
+    ).rejects.toThrow("chapter layout failed")
+    expect(calls).toEqual([0, 1])
   })
 
   it("builds page display lists with page-relative progress locators", () => {
@@ -334,19 +505,20 @@ function createSection(id: string, href: string): SectionDocument {
 }
 
 function createLayout(blocks: LayoutResult["blocks"]): LayoutResult {
+  const first = blocks[0]
   return {
     mode: "paginated",
     width: 640,
     blocks,
-    locatorMap: new Map([
-      [
-        blocks[0]!.id,
-        {
-          spineIndex: 0,
-          blockId: blocks[0]!.id,
-          progressInSection: 0
-        }
-      ]
-    ])
+    locatorMap: new Map(
+      first
+        ? [
+            [
+              first.id,
+              { spineIndex: 0, blockId: first.id, progressInSection: 0 }
+            ]
+          ]
+        : []
+    )
   }
 }

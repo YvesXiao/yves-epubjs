@@ -112,6 +112,7 @@ exports[`core public api surface > keeps the exported type and value names stabl
   "ReaderBaselineStyleProfile",
   "ReaderEvent",
   "ReaderEventMap",
+  "ReaderOpenOptions",
   "ReaderOptions",
   "ReaderPreferences",
   "ReaderRenderStrategy",

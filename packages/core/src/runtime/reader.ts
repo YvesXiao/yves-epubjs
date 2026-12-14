@@ -32,6 +32,7 @@ import type {
   ReadingNavigationContext,
   ReadingProgressSnapshot,
   ReadingSpreadContext,
+  ReaderOpenOptions,
   ReaderOptions,
   ReaderPreferences,
   ReaderRenderStrategy,
@@ -744,8 +745,8 @@ export class EpubReader {
     this.attachSelectionChangeListener()
   }
 
-  async open(input: EpubInput): Promise<Book> {
-    return this.runtimeController.open(input)
+  async open(input: EpubInput, options?: ReaderOpenOptions): Promise<Book> {
+    return this.runtimeController.open(input, options)
   }
 
   async render(): Promise<void> {
@@ -1063,6 +1064,16 @@ export class EpubReader {
 
   getTypography(): TypographyOptions {
     return this.runtimeController.getTypography()
+  }
+
+  /** False while page navigation uses a private chapter window. Exact getters can force completion. */
+  isGlobalPaginationReady(): boolean {
+    return this.runtimeController.isGlobalPaginationReady()
+  }
+
+  /** Paint an adjacent DOM spread without navigating. The host owns the separate, inert target. */
+  renderAdjacentPage(target: HTMLElement, direction: -1 | 1): boolean {
+    return this.runtimeController.renderAdjacentPage(target, direction)
   }
 
   getPaginationInfo(): PaginationInfo {

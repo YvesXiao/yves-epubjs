@@ -40,6 +40,10 @@ export class InMemoryResourceContainer implements ResourceContainer {
   }
 
   async readBinary(path: string): Promise<Uint8Array> {
+    return this.readCachedBinary(path)
+  }
+
+  readCachedBinary(path: string): Uint8Array {
     const file = this.files.get(normalizeResourcePath(path))
     if (!file) {
       throw new Error(`Resource not found: ${path}`)

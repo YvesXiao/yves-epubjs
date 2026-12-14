@@ -106,6 +106,19 @@ export class ReaderRuntimeRenderController {
     }
   }
 
+  renderAdjacentPage(target: HTMLElement, direction: -1 | 1): boolean {
+    const active = this.reader.options.container
+    if (!active || !this.reader.book || this.reader.mode !== "paginated" ||
+        (direction !== 1 && direction !== -1) || !target.isConnected ||
+        target.ownerDocument !== active.ownerDocument ||
+        target.contains(active) || active.contains(target) ||
+        target.clientWidth !== active.clientWidth || target.clientHeight !== active.clientHeight)
+      return false
+    const number = this.reader.resolveSpreadNavigationTarget(direction > 0 ? "next" : "previous")
+    const page = number && this.reader.findPageByNumber(number)
+    return Boolean(page && this.paintSpread(page, target, true))
+  }
+
   renderPaginatedDomSpread(page: ReaderPage, renderVersion: number): void {
     if (
       !this.reader.options.container ||
@@ -115,14 +128,17 @@ export class ReaderRuntimeRenderController {
       return
     }
 
-    const spread = this.reader.resolvePaginatedSpread(page)
-    if (!spread || spread.slots.length === 0) {
+    if (!this.paintSpread(page, this.reader.options.container, false)) {
       const section = this.reader.book.sections[page.spineIndex]
       if (section) {
         this.reader.renderDomSection(section, renderVersion)
       }
-      return
     }
+  }
+
+  private paintSpread(page: ReaderPage, container: HTMLElement, preview: boolean): boolean {
+    const spread = this.reader.resolvePaginatedSpread(page)
+    if (!this.reader.book || !spread?.slots.length) return false
 
     const renderedSections: Array<{
       sectionId: string
@@ -170,14 +186,12 @@ export class ReaderRuntimeRenderController {
       })
       .join("")
 
-    this.reader.syncFixedLayoutContainerState(
-      renderedSections[0]?.input ?? null
-    )
-    this.reader.options.container.innerHTML = `<div class="epub-dom-spread" data-spread-page-start="${spread.anchorPageNumber}" data-spread-page-end="${spread.pageNumbers[spread.pageNumbers.length - 1] ?? spread.anchorPageNumber}" data-spread-size="${spread.pageNumbers.length}">${markup}</div>`
+    if (!preview) this.reader.syncFixedLayoutContainerState(renderedSections[0]?.input ?? null)
+    container.innerHTML = `<div class="epub-dom-spread" data-spread-page-start="${spread.anchorPageNumber}" data-spread-page-end="${spread.pageNumbers[spread.pageNumbers.length - 1] ?? spread.anchorPageNumber}" data-spread-size="${spread.pageNumbers.length}">${markup}</div>`
 
     for (const renderedSection of renderedSections) {
       const domSection =
-        this.reader.options.container.querySelector<HTMLElement>(
+        container.querySelector<HTMLElement>(
           `.epub-dom-section[data-section-id="${renderedSection.sectionId}"]`
         )
       const sectionIndex = this.reader.book.sections.findIndex(
@@ -187,15 +201,32 @@ export class ReaderRuntimeRenderController {
         const renderedPage = renderedSections.find(
           (entry) => entry.sectionId === renderedSection.sectionId
         )
-        if (renderedPage?.usesViewportSlice) {
-          this.reader.positionPaginatedDomSection(domSection, renderedPage.page)
-        }
         readerRuntimeHelpers.annotateDomSectionWithBlockIds(
           this.reader.book.sections[sectionIndex]!,
           domSection
         )
+        if (renderedPage?.usesViewportSlice) {
+          // The adjacent chapter may still have estimated offsets. A backwards
+          // crossing lands on its measured last page. Never publish these measurements.
+          const measured = preview && sectionIndex !== this.reader.currentSectionIndex &&
+            spread.pageNumbers.length === 1
+            ? this.reader.domPaginationService.syncMeasuredPaginatedDomPages({
+                container, section: this.reader.book.sections[sectionIndex]!,
+                currentSectionIndex: sectionIndex, currentPageNumber: 1,
+                pages: [], pageHeight, locator: null
+              })
+            : null
+          const edge = measured?.pages.at(sectionIndex < this.reader.currentSectionIndex ? -1 : 0)
+          if (edge && measured) {
+            this.reader.domPaginationService.positionPaginatedDomSection({
+              sectionElement: domSection, page: edge, pages: measured.pages, pageHeight
+            })
+          } else {
+            this.reader.positionPaginatedDomSection(domSection, renderedPage.page)
+          }
+        }
         applyDomDecorations({
-          container: this.reader.options.container,
+          container,
           sectionElement: domSection,
           mode: this.reader.mode,
           decorations:
@@ -204,6 +235,7 @@ export class ReaderRuntimeRenderController {
       }
     }
 
+    if (preview) return renderedSections.length > 0
     this.reader.lastInteractionRegions = []
     this.reader.lastVisibleBounds = []
     this.reader.lastRenderedSectionIds = renderedSections.map(
@@ -214,8 +246,9 @@ export class ReaderRuntimeRenderController {
       visibleSectionCount: renderedSections.length,
       visibleDrawOpCount: 0,
       highlightedDrawOpCount: 0,
-      totalCanvasHeight: this.reader.options.container.scrollHeight
+      totalCanvasHeight: container.scrollHeight
     }
+    return true
   }
 
   syncFixedLayoutContainerState(input: DomChapterRenderInput | null): void {

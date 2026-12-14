@@ -128,6 +128,52 @@ describe("EpubReader lifecycle", () => {
     expect(reader.prepareChapter(1)).toBeUndefined()
   })
 
+  it("publishes the restored section before the first render", async () => {
+    const first = createParseResult("first")
+    const second = createParseResult("second")
+    first.book.spine.push(...second.book.spine)
+    first.book.sections.push(...second.book.sections)
+    first.sectionContents.push(...second.sectionContents)
+    first.book.metadata.startHref = "OPS/first.xhtml"
+    vi.spyOn(BookParser.prototype, "parseDetailed").mockResolvedValue(first)
+    const reader = new EpubReader({ mode: "paginated" })
+    const openedLocation = vi.fn(() => reader.getCurrentLocation())
+    reader.on("opened", () => {
+      openedLocation()
+    })
+    const rendered = vi.fn()
+    reader.on("rendered", rendered)
+
+    await reader.open(new Uint8Array([1]), {
+      initialLocator: { href: "OPS/second.xhtml", progressInSection: 0.5 }
+    })
+
+    expect(openedLocation.mock.results[0]?.value).toMatchObject({
+      spineIndex: 1,
+      progressInSection: 0.5
+    })
+    expect(reader.getLastLocationRestoreDiagnostics()?.status).toBe("restored")
+    expect(rendered).not.toHaveBeenCalled()
+    reader.destroy()
+  })
+
+  it("leaves an unresolved initial locator on the normal start path", async () => {
+    const parsed = createParseResult("book")
+    parsed.book.metadata.startHref = "OPS/book.xhtml"
+    vi.spyOn(BookParser.prototype, "parseDetailed").mockResolvedValue(parsed)
+    const reader = new EpubReader()
+
+    await reader.open(new Uint8Array([1]), {
+      initialLocator: { href: "OPS/removed.xhtml" }
+    })
+
+    expect(reader.getCurrentLocation()?.spineIndex).toBe(0)
+    expect(reader.getLastLocationRestoreDiagnostics()?.status).toBe("failed")
+    await reader.open(new Uint8Array([1]))
+    expect(reader.getLastLocationRestoreDiagnostics()).toBeNull()
+    reader.destroy()
+  })
+
   it.each([
     [{ renditionLayout: "pre-paginated" }, "fixed-layout-section"],
     [{ presentationRole: "cover" }, "cover-section"],
@@ -261,9 +307,13 @@ describe("EpubReader lifecycle", () => {
     const openedTitles: string[] = []
     reader.on("opened", ({ book }) => openedTitles.push(book.metadata.title))
 
-    const firstOpen = reader.open(new Uint8Array([1]))
+    const firstOpen = reader.open(new Uint8Array([1]), {
+      initialLocator: { href: "OPS/first.xhtml", progressInSection: 0.2 }
+    })
     await vi.waitFor(() => expect(parseDetailed).toHaveBeenCalledTimes(1))
-    const secondOpen = reader.open(new Uint8Array([2]))
+    const secondOpen = reader.open(new Uint8Array([2]), {
+      initialLocator: { href: "OPS/second.xhtml", progressInSection: 0.8 }
+    })
     await vi.waitFor(() => expect(parseDetailed).toHaveBeenCalledTimes(2))
 
     second.resolve(createParseResult("second"))
@@ -277,6 +327,7 @@ describe("EpubReader lifecycle", () => {
     })
     expect(reader.getBook()?.metadata.title).toBe("second")
     expect(openedTitles).toEqual(["second"])
+    expect(reader.getCurrentLocation()?.progressInSection).toBe(0.8)
   })
 
   it("invalidates a pending open when destroyed", async () => {
