@@ -1,213 +1,93 @@
-# Yves EPUB Reader Engine
+# Yves EPUB 阅读器引擎
 
 [English](README.md) | 简体中文
 
-`yves-epubjs` 是一个浏览器 EPUB 阅读器引擎和验证工作区。它提供 EPUB 解析、统一书籍模型、混合渲染、阅读定位、搜索、书签、批注、偏好设置和诊断能力。
+`yves-epubjs` 是一个面向浏览器的 TypeScript EPUB 阅读器引擎。你可以用 [`@yves-epub/core`](packages/core/README.zh-CN.md) 在自己的界面里打开和渲染 EPUB，也可以先运行 React Demo 体验阅读功能。
 
-宿主应用负责产品层：书架、账号、文件来源、持久化、权限、外链策略和界面。
+引擎负责阅读，书架、文件来源、账号、数据存储、界面和外链策略由宿主应用决定。
 
-## 包结构
+## 运行 Demo
 
-这个仓库是 `pnpm` workspace，主要包含两个包：
-
-- `packages/core`：可复用阅读器引擎，发布为 `@yves-epub/core`。
-- `packages/demo`：Vite 和 React 浏览器 demo，用于手工验证和 Playwright smoke tests。
-
-`dist/`、coverage、Playwright report 等生成产物不应手工修改。
-
-## 核心能力
-
-- 输入：支持 `File`、`Blob`、`ArrayBuffer`、`Uint8Array`。
-- 解析：支持 `container.xml`、OPF、NAV、NCX、XHTML、manifest、spine、metadata、TOC。
-- 模型：输出 `Book`、`SectionDocument`、`Locator`、`Bookmark`、`Annotation` 等领域对象。
-- 阅读模式：支持 `scroll` 和 `paginated`。
-- 渲染：按章节选择 `canvas` 或 `dom` 后端。简单 reflowable 章节优先使用 `canvas`，复杂结构、固定版式、封面和单图页可以回退到 `dom`。
-- 导航：支持前后翻页、页码跳转、目录跳转、href 跳转、搜索结果跳转和进度跳转。
-- 运行时状态：支持阅读进度、分页信息、偏好设置、书签恢复和位置恢复诊断。
-- 标注：支持 decorations、搜索高亮、文本选区快照、批注创建和批注视口快照。
-- 诊断：暴露渲染后端、路由原因、布局来源、交互模型和可见章节诊断。
-
-## 快速开始
-
-环境要求：
-
-- Node.js `>= 18.17.0`
-- `pnpm@10`
-
-安装依赖：
+建议使用与 CI 一致的 Node.js 20 和 pnpm 10。在仓库根目录执行：
 
 ```bash
 pnpm install
-```
-
-启动 demo：
-
-```bash
 pnpm dev
 ```
 
-常用检查：
+打开 Vite 输出的地址，选择一个 `.epub` 文件，即可切换滚动或分页模式、通过目录跳转，或搜索书中的文本。
+
+## 接入你的应用
 
 ```bash
-pnpm typecheck
-pnpm lint
-pnpm test
-pnpm build
-pnpm ci:check
+pnpm add @yves-epub/core
 ```
 
-指定包运行：
-
-```bash
-pnpm -F @yves-epub/core test
-pnpm -F @yves-epub/demo build
-```
-
-## 最小浏览器接入
+传入已挂载且有明确高度的容器，以及用户选中的 `File`。引擎也接受 `Blob`、`ArrayBuffer` 和 `Uint8Array`。
 
 ```ts
 import { EpubReader } from "@yves-epub/core"
 
-const container = document.getElementById("reader")
-const file = fileInput.files?.[0]
+export async function mountReader(container: HTMLElement, file: File) {
+  const reader = new EpubReader({
+    container,
+    preferences: { mode: "scroll" }
+  })
 
-if (!container || !file) {
-  throw new Error("Missing reader container or EPUB file")
-}
-
-const reader = new EpubReader({
-  container,
-  preferences: {
-    mode: "scroll",
-    publisherStyles: "enabled",
-    typography: {
-      fontSize: 18,
-      lineHeight: 1.6
-    }
-  },
-  allowExternalEmbeddedResources: true,
-  onExternalLink: ({ href }) => {
-    window.open(href, "_blank", "noopener,noreferrer")
+  try {
+    await reader.open(file)
+    await reader.render()
+    return reader
+  } catch (error) {
+    reader.destroy()
+    throw error
   }
-})
-
-await reader.open(file)
-await reader.render()
+}
 ```
 
-## 由宿主选择渲染策略
+阅读界面卸载时调用 `reader.destroy()`。如果在同一个界面换书，复用现有实例，再调用一次 `open()` 和 `render()`。完整的接入示例见 [Demo 阅读控制器](packages/demo/src/use-reader-controller.ts)。
 
-创建实例时传入 `new EpubReader({ container, renderStrategy: "dom" })`。此选项与分页／滚动独立，不能热切换。
+### 接入常用阅读功能
 
-- `hybrid`（默认）：保持原有行为，按章节自动选择 Canvas 或 DOM。
-- `dom`：章节内容以 DOM 输出，仍可复用内核的内部布局测量。
-- `canvas`：章节内容只以 Canvas 输出，不会自动回退。若书内有固定版式、封面或单图页，`open()` 会在切换书籍前抛出 `UnsupportedCanvasSectionError`（含 `href` 和 `reason`）。宿主可提示用户，并按需销毁旧实例、用 `hybrid` 创建新实例后重新打开。复杂的流式 CSS 不保证与 DOM 效果一致。
+| 你想做什么               | 从这些 API 入手                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------- |
+| 目录跳转、书内链接和翻页 | `goToTocItem()`、`goToHref()`、`next()`、`prev()`、`goToPage()`                                |
+| 保存和恢复阅读位置       | 订阅 `relocated`；用 `open(input, { initialLocator })` 或 `restoreLocation()` 恢复             |
+| 全书搜索和结果跳转       | `search()`、`goToSearchResult()`                                                               |
+| 管理书签和批注           | `createBookmark()`、`restoreBookmark()`、`createAnnotationFromSelection()`、`setAnnotations()` |
+| 调整排版或切换阅读模式   | `submitPreferences()`                                                                          |
+| 排查布局或渲染问题       | `getRenderMetrics()`、`getRenderDiagnostics()`、`getVisibleSectionDiagnostics()`               |
 
-Demo 可用 `/?renderStrategy=dom`、`/?renderStrategy=canvas` 或 `/?renderStrategy=hybrid` 验证。
+阅读位置、书签、批注和偏好由宿主保存，引擎不负责持久化。书籍专属的数据可以用 `getPublicationId()` 返回的标识作为存储键。远程嵌入资源默认被阻止，按需设置 `allowExternalEmbeddedResources`；外链点击则由 `onExternalLink` 单独处理。
 
-## 推荐宿主封装
+### 选择渲染策略
 
-产品接入时建议把 `EpubReader` 包在宿主侧 controller 后面，不要把实例散落在多个 UI 组件里。
+`renderStrategy` 在创建 `EpubReader` 时设置，与滚动（`scroll`）或分页（`paginated`）模式独立。切换渲染策略需要创建新实例。
 
-1. 生命周期层：创建 reader、订阅事件、打开书籍、首次渲染、销毁实例。
-2. 状态同步层：把 `getCurrentLocation()`、`getPaginationInfo()`、`getRenderMetrics()`、`getSettings()` 同步到宿主状态。
-3. 持久化层：按 `publicationId` 保存 preferences、bookmark、last locator、annotations。
-4. UI 动作层：把工具栏、目录、搜索、排版、主题和批注控件映射为 reader 方法。
-5. 错误边界层：捕获 `open()`、`render()`、位置恢复、搜索和偏好切换中的异常。
+| 策略             | 行为                                                                                                                                                                        |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hybrid`（默认） | 按章节在 Canvas 和 DOM 之间选择，在内容需要时使用 DOM。                                                                                                                     |
+| `dom`            | 所有章节都以 DOM 渲染。                                                                                                                                                     |
+| `canvas`         | 只用 Canvas 渲染，不自动回退。书中包含固定版式章节、封面或单图页时，`open()` 会在替换当前书籍之前抛出 `UnsupportedCanvasSectionError`。复杂流式 CSS 的效果可能与 DOM 不同。 |
 
-React demo controller 可参考：[packages/demo/src/use-reader-controller.ts](packages/demo/src/use-reader-controller.ts)。
+在 Demo 地址后加上 `?renderStrategy=hybrid`、`?renderStrategy=dom` 或 `?renderStrategy=canvas`，可以对照三种策略。
 
-## 主要 API
+## 开发与验证
 
-生命周期：
-
-- `open(input)`：打开 EPUB 输入并返回 `Book`。
-- `render()`：渲染当前位置。
-- `destroy()`：销毁实例并清理资源。
-- `getBook()`：返回当前 `Book`。
-- `getPublicationId()`：返回推导出的书籍身份。
-
-导航和定位：
-
-- `next()` 和 `prev()`：前后翻页。scroll 模式下按章节移动。
-- `goToPage(pageNumber)`：跳转到分页页码。
-- `goToLocation(locator)`：跳转到精确位置。
-- `restoreLocation(locator)`：从 `Locator` 或 `SerializedLocator` 恢复位置。
-- `goToTocItem(id)`：按 TOC id 跳转。
-- `goToHref(href)`：按书内 href 跳转。
-- `goToProgress(progress)`：按全书进度跳转。
-- `getCurrentLocation()`：返回当前位置。
-- `getReadingProgress()`：返回全书和章节进度。
-- `getPaginationInfo()`：返回 `currentPage` 和 `totalPages`。
-
-搜索、书签和批注：
-
-- `search(query)`：全书搜索并写入搜索 decoration。
-- `goToSearchResult(result)`：跳转到搜索结果。
-- `createBookmark(input?)`：基于当前位置创建书签。
-- `restoreBookmark(bookmark)`：恢复书签。
-- `createAnnotation(input?)`：基于 locator 创建批注。
-- `createAnnotationFromSelection(input?)`：基于当前文本选区创建批注。
-- `setAnnotations(annotations)`：替换运行时批注。
-- `getAnnotationViewportSnapshots()`：返回批注在当前视口中的映射。
-
-偏好和诊断：
-
-- `submitPreferences(preferences)`：合并并应用偏好。
-- `restorePreferences(preferencesOrString)`：从对象或序列化字符串恢复偏好。
-- `getSettings()`：返回合并默认值后的设置。
-- `hitTest(point)`：把视口点位解析为链接、图片或文本块。
-- `mapLocatorToViewport(locator)`：把 locator 映射为视口矩形。
-- `mapViewportToLocator(point)`：把视口点位映射为 locator。
-- `getRenderMetrics()`：返回渲染指标。
-- `getRenderDiagnostics()`：返回当前章节渲染诊断。
-- `getVisibleSectionDiagnostics()`：返回可见章节诊断。
-
-## 最佳实践
-
-生命周期：每个阅读容器保留一个 `EpubReader` 实例。打开新书时重新执行 `open()` 和 `render()`。React 卸载时先取消所有 `on()` 订阅，再调用 `destroy()`。
-
-持久化：引擎只返回可持久化对象，不直接写 localStorage 或数据库。建议按 `publicationId` 保存 `preferences`、`lastLocator`、`bookmark` 和 `annotations`。
-
-远程图片：默认只允许 EPUB 包内资源、`data:` 和 `blob:`。远程 `http:`、`https:` 图片会被替换为 `data:,`。如果需要兼容引用远程图片的 EPUB，设置 `allowExternalEmbeddedResources: true`。开启后 DOM 后端允许 `http:`、`https:` 和协议相对 URL，其他 scheme 仍会被阻断。
-
-诊断：排查真实 EPUB 时，优先读取 `getRenderMetrics()`、`getRenderDiagnostics()`、`getVisibleSectionDiagnostics()`。
-
-## 当前边界
-
-- DRM 和 LCP：当前不处理授权、解密和受保护内容。
-- OPDS：当前不处理在线书库发现、分发和下载协议。
-- Media Overlay：当前不处理音频和文本时间轴同步。
-- TTS：当前不内置朗读引擎。
-- 完整书架产品：demo 只用于引擎验证。
-- 完整固定版式产品体验：已有固定版式、封面、单图页和 spread 基础能力，仍需要真实书籍回归。
-
-## 仓库结构
-
-```text
-.
-├─ packages
-│  ├─ core              # EPUB parsing, model, runtime, renderer, tests
-│  └─ demo              # Vite + React demo and Playwright smoke tests
-├─ test-fixtures        # EPUB samples and test notes
-├─ docs                 # Additional project notes
-├─ docs-yves-epub-20260414
-│  └─ Requirements, technical notes, tasks, and capability matrix
-└─ package.json
-```
-
-## 测试
-
-- Core tests: [packages/core/test](packages/core/test)
-- Demo E2E tests: [packages/demo/e2e](packages/demo/e2e)
-- EPUB samples: [test-fixtures/books](test-fixtures/books)
-
-完整本地验证：
+| 目录                             | 内容                                        |
+| -------------------------------- | ------------------------------------------- |
+| [`packages/core`](packages/core) | EPUB 解析、书籍模型、阅读运行时、排版和渲染 |
+| [`packages/demo`](packages/demo) | Vite + React Demo 和 Playwright 冒烟测试    |
+| [`test-fixtures`](test-fixtures) | EPUB 样本与回归测试资源                     |
 
 ```bash
-pnpm ci:check
+pnpm ci:check                    # 格式、类型、lint、测试、构建和包检查
+pnpm exec playwright install chromium
+pnpm test:e2e                    # 浏览器冒烟测试，自动启动 Demo 服务
 ```
 
-## 公开导出
+进一步阅读：[核心包指南](packages/core/README.zh-CN.md)、[公开 API 边界](docs/architecture/core-public-api.md)、[渲染流程](docs/rendering-flow.md)。
 
-`@yves-epub/core` 根入口导出稳定集成 API 和兼容模块。公开导出边界由 [packages/core/test/public-api-surface.test.ts](packages/core/test/public-api-surface.test.ts) 覆盖。
+## 支持范围
+
+引擎不处理 DRM/LCP、OPDS 书目、Media Overlay（音文同步）或内置朗读。固定版式和双页跨页已有基础支持，上线前建议用实际书源验证。

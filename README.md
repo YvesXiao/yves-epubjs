@@ -2,237 +2,92 @@
 
 English | [简体中文](README.zh-CN.md)
 
-`yves-epubjs` is a browser EPUB reader engine and validation workspace. It provides EPUB parsing, normalized book models, hybrid rendering, location management, search, bookmarks, annotations, preferences, and diagnostics.
+`yves-epubjs` is a TypeScript EPUB reader engine for browsers. Use [`@yves-epub/core`](packages/core/README.md) to open and render EPUBs in your own UI, or run the React demo to try the reader without integrating it first.
 
-The host application owns the product layer: bookshelf, accounts, file sourcing, persistence, permissions, external-link policy, and UI.
+The engine handles reading. Your application owns the bookshelf, file sources, accounts, storage, UI, and external-link policy.
 
-## Packages
+## Try the demo
 
-This repository is a `pnpm` workspace with two main packages:
-
-- `packages/core`: the reusable reader engine, published as `@yves-epub/core`.
-- `packages/demo`: a Vite and React browser demo for manual validation and Playwright smoke tests.
-
-Generated output such as `dist/`, coverage, and Playwright reports should not be edited manually.
-
-## Capabilities
-
-- Input: `File`, `Blob`, `ArrayBuffer`, and `Uint8Array`.
-- Parsing: `container.xml`, OPF, NAV, NCX, XHTML, manifest, spine, metadata, and TOC.
-- Model: `Book`, `SectionDocument`, `Locator`, `Bookmark`, `Annotation`, and related domain objects.
-- Reading modes: `scroll` and `paginated`.
-- Rendering: per-section `canvas` or `dom` backend selection. Simple reflowable sections prefer `canvas`; complex structures, fixed-layout content, covers, and single-image pages can fall back to `dom`.
-- Navigation: next and previous page, page number jumps, TOC jumps, href jumps, search result jumps, and progress jumps.
-- Runtime state: reading progress, pagination info, preferences, bookmark restore, and location restore diagnostics.
-- Markup: decorations, search highlights, text selection snapshots, annotation creation, and annotation viewport snapshots.
-- Diagnostics: render backend, routing reasons, layout authority, interaction model, and visible-section diagnostics.
-
-## Quick Start
-
-Requirements:
-
-- Node.js `>= 18.17.0`
-- `pnpm@10`
-
-Install dependencies:
+Use Node.js 20 and pnpm 10 to match the CI environment. From the repository root:
 
 ```bash
 pnpm install
-```
-
-Run the demo:
-
-```bash
 pnpm dev
 ```
 
-Common checks:
+Open the URL printed by Vite and select an `.epub` file. Try switching between scrolling and pagination, jumping from the table of contents, or searching for text in the book.
+
+## Add the reader to an app
 
 ```bash
-pnpm typecheck
-pnpm lint
-pnpm test
-pnpm build
-pnpm ci:check
+pnpm add @yves-epub/core
 ```
 
-Package-specific commands:
-
-```bash
-pnpm -F @yves-epub/core test
-pnpm -F @yves-epub/demo build
-```
-
-## Minimal Browser Integration
+Pass a mounted element with a defined height and the `File` selected by the user. The reader also accepts `Blob`, `ArrayBuffer`, and `Uint8Array`.
 
 ```ts
 import { EpubReader } from "@yves-epub/core"
 
-const container = document.getElementById("reader")
-const file = fileInput.files?.[0]
+export async function mountReader(container: HTMLElement, file: File) {
+  const reader = new EpubReader({
+    container,
+    preferences: { mode: "scroll" }
+  })
 
-if (!container || !file) {
-  throw new Error("Missing reader container or EPUB file")
-}
-
-const reader = new EpubReader({
-  container,
-  preferences: {
-    mode: "scroll",
-    publisherStyles: "enabled",
-    typography: {
-      fontSize: 18,
-      lineHeight: 1.6
-    }
-  },
-  allowExternalEmbeddedResources: true,
-  onExternalLink: ({ href }) => {
-    window.open(href, "_blank", "noopener,noreferrer")
+  try {
+    await reader.open(file)
+    await reader.render()
+    return reader
+  } catch (error) {
+    reader.destroy()
+    throw error
   }
-})
-
-const offRelocated = reader.on("relocated", ({ locator }) => {
-  localStorage.setItem("lastLocator", JSON.stringify(locator))
-})
-
-await reader.open(file)
-await reader.render()
-
-const results = await reader.search("keyword")
-if (results[0]) {
-  await reader.goToSearchResult(results[0])
 }
-
-const bookmark = reader.createBookmark({ label: "last read" })
-if (bookmark) {
-  localStorage.setItem(
-    `bookmark:${bookmark.publicationId}`,
-    JSON.stringify(bookmark)
-  )
-}
-
-offRelocated()
-reader.destroy()
 ```
 
-## Host-selected Rendering Strategy
+Call `reader.destroy()` when the reading view unmounts. To open another book in the same view, call `open()` and `render()` again on the existing instance. For a complete integration, see the [demo reader controller](packages/demo/src/use-reader-controller.ts).
 
-Pass `new EpubReader({ container, renderStrategy: "dom" })` when creating the reader. This setting is independent of scroll/paginated mode and cannot be hot-switched.
+### Connect the reading controls
 
-- `hybrid` (default): retains automatic per-chapter Canvas/DOM routing.
-- `dom`: outputs every chapter as DOM; internal layout measurement may still be shared.
-- `canvas`: outputs chapter content only on Canvas, with no silent fallback. Fixed-layout, cover or single-image sections cause `open()` to reject before replacing the book with `UnsupportedCanvasSectionError` (`href`, `reason`). The host can report this and explicitly recreate the reader in `hybrid` mode. Complex reflowable CSS is not guaranteed to match DOM output.
+| What you want to do                   | Where to start                                                                                  |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Navigate by chapter, link, or page    | `goToTocItem()`, `goToHref()`, `next()`, `prev()`, `goToPage()`                                 |
+| Save and resume a reading position    | Subscribe to `relocated`; restore with `open(input, { initialLocator })` or `restoreLocation()` |
+| Search the book and jump to a match   | `search()`, `goToSearchResult()`                                                                |
+| Manage bookmarks and annotations      | `createBookmark()`, `restoreBookmark()`, `createAnnotationFromSelection()`, `setAnnotations()`  |
+| Change typography or reading mode     | `submitPreferences()`                                                                           |
+| Inspect layout or rendering decisions | `getRenderMetrics()`, `getRenderDiagnostics()`, `getVisibleSectionDiagnostics()`                |
 
-Try `/?renderStrategy=dom`, `/?renderStrategy=canvas` or `/?renderStrategy=hybrid` in the demo.
+Store locators, bookmarks, annotations, and preferences in your app; the engine does not persist them. Use `getPublicationId()` to key book-specific data. Remote embedded resources are blocked by default and can be enabled with `allowExternalEmbeddedResources`. Handle external link clicks separately with `onExternalLink`.
 
-## Recommended Host Wrapper
+### Choose a rendering strategy
 
-For product use, wrap `EpubReader` behind a host-side controller instead of spreading the instance across UI components.
+`renderStrategy` is set when creating `EpubReader` and is independent of the reading mode (`scroll` or `paginated`). Changing the strategy requires a new instance.
 
-1. Lifecycle layer: create the reader, subscribe to events, open a book, render the first view, and destroy the instance.
-2. State sync layer: mirror `getCurrentLocation()`, `getPaginationInfo()`, `getRenderMetrics()`, and `getSettings()` into host state.
-3. Persistence layer: store preferences, bookmark, last locator, and annotations by `publicationId`.
-4. UI action layer: map toolbar, TOC, search, typography, theme, and annotation controls to reader methods.
-5. Error boundary layer: catch failures from `open()`, `render()`, location restore, search, and preference changes.
+| Strategy           | Behavior                                                                                                                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hybrid` (default) | Chooses Canvas or DOM per section, using DOM when the content requires it.                                                                                                                                                                                          |
+| `dom`              | Renders all sections as DOM.                                                                                                                                                                                                                                        |
+| `canvas`           | Renders only to Canvas without fallback. If the book contains a fixed-layout section, cover, or single-image page, `open()` rejects with `UnsupportedCanvasSectionError` before replacing the current book. Complex reflowable CSS may render differently from DOM. |
 
-The React demo controller is a useful reference: [packages/demo/src/use-reader-controller.ts](packages/demo/src/use-reader-controller.ts).
+To compare the strategies in the demo, append `?renderStrategy=hybrid`, `?renderStrategy=dom`, or `?renderStrategy=canvas` to its URL.
 
-## Main API
+## Development
 
-Lifecycle:
-
-- `open(input)`: opens EPUB input and returns `Book`.
-- `render()`: renders the current location.
-- `destroy()`: destroys the instance and cleans resources.
-- `getBook()`: returns the current `Book`.
-- `getPublicationId()`: returns the derived publication identity.
-
-Navigation and location:
-
-- `next()` and `prev()`: move to the next or previous page. In scroll mode, these move by section.
-- `goToPage(pageNumber)`: jumps to a paginated page.
-- `goToLocation(locator)`: jumps to a precise location.
-- `restoreLocation(locator)`: restores from `Locator` or `SerializedLocator`.
-- `goToTocItem(id)`: jumps by TOC id.
-- `goToHref(href)`: jumps by internal book href.
-- `resolveHrefLocator(href)`: resolves a book href to a locator.
-- `goToProgress(progress)`: jumps by whole-book progress.
-- `getCurrentLocation()`: returns the current locator.
-- `getReadingProgress()`: returns whole-book and section progress.
-- `getPaginationInfo()`: returns `currentPage` and `totalPages`.
-
-Search, bookmarks, and annotations:
-
-- `search(query)`: searches the whole book and writes search decorations.
-- `goToSearchResult(result)`: jumps to a search result.
-- `createBookmark(input?)`: creates a bookmark from the current location.
-- `restoreBookmark(bookmark)`: restores a bookmark.
-- `createAnnotation(input?)`: creates an annotation from a locator.
-- `createAnnotationFromSelection(input?)`: creates an annotation from the current text selection.
-- `addAnnotation(annotation)`: adds an annotation to runtime state.
-- `setAnnotations(annotations)`: replaces runtime annotations.
-- `getAnnotations()`: returns runtime annotations.
-- `clearAnnotations()`: clears annotations.
-- `getAnnotationViewportSnapshots()`: returns annotation viewport mappings.
-
-Preferences, styling, and diagnostics:
-
-- `submitPreferences(preferences)`: merges and applies preferences.
-- `restorePreferences(preferencesOrString)`: restores preferences from an object or serialized string.
-- `serializePreferences()`: serializes current preferences.
-- `getSettings()`: returns preferences merged with defaults.
-- `hitTest(point)`: resolves a viewport point to a link, image, or text block.
-- `mapLocatorToViewport(locator)`: maps a locator to viewport rectangles.
-- `mapViewportToLocator(point)`: maps a viewport point to a locator.
-- `getRenderMetrics()`: returns render metrics.
-- `getRenderDiagnostics()`: returns current section render diagnostics.
-- `getVisibleSectionDiagnostics()`: returns visible section diagnostics.
-
-## Best Practices
-
-Lifecycle: keep one `EpubReader` instance per reading container. Reuse the instance for a new book by running `open()` and `render()` again. In React, unsubscribe every `on()` listener before `destroy()`.
-
-Persistence: the engine returns persistable objects and does not write to localStorage or a database. Store `preferences`, `lastLocator`, `bookmark`, and `annotations` by `publicationId`.
-
-Remote images: embedded resources default to packaged EPUB resources, `data:`, and `blob:`. Remote `http:` and `https:` image URLs are replaced with `data:,` unless `allowExternalEmbeddedResources: true` is set. When enabled, the DOM backend allows `http:`, `https:`, and protocol-relative URLs. Other schemes remain blocked.
-
-Diagnostics: when debugging real EPUB files, start with `getRenderMetrics()`, `getRenderDiagnostics()`, and `getVisibleSectionDiagnostics()`.
-
-## Current Boundaries
-
-- DRM and LCP: no license handling, decryption, or protected content pipeline.
-- OPDS: no online catalog discovery, distribution, or download protocol.
-- Media Overlay: no audio and text timeline synchronization.
-- TTS: no built-in speech engine.
-- Full bookshelf product: the demo is for engine validation.
-- Full fixed-layout product experience: fixed-layout, cover, image-page, and spread support exist, but real-book regression remains necessary.
-
-## Repository Layout
-
-```text
-.
-├─ packages
-│  ├─ core              # EPUB parsing, model, runtime, renderer, tests
-│  └─ demo              # Vite + React demo and Playwright smoke tests
-├─ test-fixtures        # EPUB samples and test notes
-├─ docs                 # Additional project notes
-├─ docs-yves-epub-20260414
-│  └─ Requirements, technical notes, tasks, and capability matrix
-└─ package.json
-```
-
-## Testing
-
-- Core tests: [packages/core/test](packages/core/test)
-- Demo E2E tests: [packages/demo/e2e](packages/demo/e2e)
-- EPUB samples: [test-fixtures/books](test-fixtures/books)
-
-Full local verification:
+| Location                         | Contents                                                         |
+| -------------------------------- | ---------------------------------------------------------------- |
+| [`packages/core`](packages/core) | EPUB parsing, book model, reading runtime, layout, and rendering |
+| [`packages/demo`](packages/demo) | Vite + React demo and Playwright smoke tests                     |
+| [`test-fixtures`](test-fixtures) | Sample books and regression fixtures                             |
 
 ```bash
-pnpm ci:check
+pnpm ci:check                    # Formatting, types, lint, tests, build, and package checks
+pnpm exec playwright install chromium
+pnpm test:e2e                    # Browser smoke tests; starts the demo server automatically
 ```
 
-## Public Exports
+See the [core package guide](packages/core/README.md), [public API boundary](docs/architecture/core-public-api.md), and [rendering flow](docs/rendering-flow.md) for more detail.
 
-The `@yves-epub/core` root entry exports stable integration APIs and compatibility modules. The public export boundary is covered by [packages/core/test/public-api-surface.test.ts](packages/core/test/public-api-surface.test.ts).
+## Scope and limits
+
+The engine does not handle DRM/LCP, OPDS catalogs, Media Overlays, or built-in text-to-speech. Fixed-layout content and two-page spreads have basic support; validate them with your own EPUBs before shipping.
